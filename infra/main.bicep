@@ -140,6 +140,22 @@ param standardModelVersion string = '2025-08-07'
 param embedModelName string = 'text-embedding-3-small'
 param embedModelVersion string = '1'
 
+// Cosmos stores diskANN quantization defaults on every vector container. A container
+// replace that omits them is seen as changing an existing vector path and fails with
+// "Paths in existing vector indexing policy cannot be modified". Declare the stored
+// values explicitly so redeploys are no-ops for the containers. The 2024-11-15 Bicep
+// type does not list these three properties, so `az bicep build` warns (BCP037), but
+// they are emitted into the ARM body unchanged.
+var embeddingVectorIndex = [
+  {
+    path: '/embedding'
+    type: 'diskANN'
+    indexingSearchListSize: 100
+    quantizationByteSize: 96
+    quantizerType: 'product'
+  }
+]
+
 var suffix = uniqueString(resourceGroup().id)
 var acrPullRoleId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
@@ -279,7 +295,7 @@ resource notesColl 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/container
         automatic: true
         includedPaths: [ { path: '/*' } ]
         excludedPaths: [ { path: '/embedding/*' }, { path: '/"_etag"/?' } ]
-        vectorIndexes: [ { path: '/embedding', type: 'diskANN' } ]
+        vectorIndexes: embeddingVectorIndex
       }
     }
   }
@@ -479,7 +495,7 @@ resource meetingsColl 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/contai
         automatic: true
         includedPaths: [ { path: '/*' } ]
         excludedPaths: [ { path: '/embedding/*' }, { path: '/"_etag"/?' } ]
-        vectorIndexes: [ { path: '/embedding', type: 'diskANN' } ]
+        vectorIndexes: embeddingVectorIndex
       }
     }
   }
@@ -556,7 +572,7 @@ resource graphNodesColl 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
         automatic: true
         includedPaths: [ { path: '/*' } ]
         excludedPaths: [ { path: '/embedding/*' }, { path: '/"_etag"/?' } ]
-        vectorIndexes: [ { path: '/embedding', type: 'diskANN' } ]
+        vectorIndexes: embeddingVectorIndex
         compositeIndexes: [
           [
             { path: '/updatedAt', order: 'descending' }
@@ -609,7 +625,7 @@ resource memoryFactsColl 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/con
         automatic: true
         includedPaths: [ { path: '/*' } ]
         excludedPaths: [ { path: '/embedding/*' }, { path: '/"_etag"/?' } ]
-        vectorIndexes: [ { path: '/embedding', type: 'diskANN' } ]
+        vectorIndexes: embeddingVectorIndex
       }
     }
   }
