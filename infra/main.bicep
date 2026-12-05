@@ -71,12 +71,6 @@ param followthroughMailFrom string = ''
 @description('Shared mailbox the signed-in user can search from any channel')
 param sharedMailbox string = 'jjrmac@netenv.com'
 
-@description('Ask a focused question before uncertain mutations')
-param clarificationEnforcementEnabled bool = true
-
-@description('Apply risk policy to native and MCP operations')
-param unifiedActionPolicyEnabled bool = true
-
 @description('Minimum interpretation confidence before a mutation can proceed')
 param intentConfidenceThreshold string = '0.72'
 
@@ -744,8 +738,6 @@ var runtimeAppSettings = [
   { name: 'EXECUTION_GRAPH_WRITES_ENABLED', value: string(executionGraphWritesEnabled) }
   { name: 'MEMORY_FACTS_ENABLED', value: string(memoryFactsEnabled) }
   { name: 'GRAPH_WORKSPACE_ID', value: graphWorkspaceId }
-  { name: 'CLARIFICATION_ENFORCEMENT_ENABLED', value: string(clarificationEnforcementEnabled) }
-  { name: 'UNIFIED_ACTION_POLICY_ENABLED', value: string(unifiedActionPolicyEnabled) }
   { name: 'INTENT_CONFIDENCE_THRESHOLD', value: intentConfidenceThreshold }
   { name: 'INBOUND_QUALITY_GATE_ENABLED', value: string(inboundQualityGateEnabled) }
   { name: 'SPECTRUM_PROJECT_ID', value: spectrumProjectId }

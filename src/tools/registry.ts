@@ -111,7 +111,6 @@ import {
   type CheckInUpdate,
 } from "../org/checkins";
 import { formatUserGuide, USER_GUIDE_TOPICS } from "../services/userGuide";
-import { envFlag, PRODUCTION_FLAG_DEFAULTS } from "../config";
 import { setPendingClarification } from "../services/session";
 import { guardedMutation, isUnknownMutation, type MutationLedger } from "../services/runFence";
 import { activeCorrelation } from "../runtime/correlation";
@@ -288,15 +287,6 @@ export async function interactiveReadToolEnvelope(): Promise<string[]> {
 }
 
 const scheduledActionTools = new Set(["send_followthrough_briefings"]);
-
-const nativeConfirmTools = new Set([
-  "create_mail_draft",
-  "send_mail",
-  "create_calendar_event",
-  "update_calendar_event",
-  "decline_calendar_event",
-  "update_my_file",
-]);
 
 export function scheduledActionToolEnvelope(requested: unknown): string[] {
   if (!Array.isArray(requested)) return [];
@@ -1522,7 +1512,7 @@ export async function dispatch(
           allowActions: false,
         }),
       } satisfies AuthorizationContext);
-    if (!options.approved && envFlag("UNIFIED_ACTION_POLICY_ENABLED", PRODUCTION_FLAG_DEFAULTS.UNIFIED_ACTION_POLICY_ENABLED)) {
+    if (!options.approved) {
       const policy = evaluateOperation(operation, authorization);
       let approvalId: string | undefined;
       const logPolicy = () => {
@@ -1585,36 +1575,6 @@ export async function dispatch(
         ctx.pendingApprovalMessages = [...(ctx.pendingApprovalMessages ?? []), message];
         return message;
       }
-    }
-    if (
-      !options.approved &&
-      !envFlag("UNIFIED_ACTION_POLICY_ENABLED", PRODUCTION_FLAG_DEFAULTS.UNIFIED_ACTION_POLICY_ENABLED) &&
-      ((isMcpTool(name) && requiresApproval(name)) || nativeConfirmTools.has(name))
-    ) {
-      const id = await parkAction(ctx.userId, name, args, {
-        effect: operation.effect,
-        authorization,
-      });
-      ctx.pendingApprovals = [...(ctx.pendingApprovals ?? []), id];
-      void logActivity({
-        type: "policy",
-        userId: ctx.userId,
-        origin: ctx.origin,
-        channel: ctx.channel,
-        inputMode: ctx.inputMode,
-        trigger: ctx.trigger ?? "operation_policy",
-        traceId: ctx.traceId,
-        detail: {
-          tool: name,
-          effect: operation.effect,
-          decision: "approve",
-          approvalId: id,
-          explicit: authorization.explicit,
-        },
-      });
-      const message = approvalMessage(id, name, args);
-      ctx.pendingApprovalMessages = [...(ctx.pendingApprovalMessages ?? []), message];
-      return message;
     }
     const perform = async (): Promise<string> => {
     ctx.toolTrace = ctx.toolTrace ?? [];

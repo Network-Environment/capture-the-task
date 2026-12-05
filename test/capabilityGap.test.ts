@@ -147,8 +147,6 @@ describe("capability gaps", () => {
     );
     const seen: Record<string, unknown>[] = [];
     const stop = subscribeCapabilityGaps((detail) => seen.push(detail));
-    const prior = process.env.UNIFIED_ACTION_POLICY_ENABLED;
-    process.env.UNIFIED_ACTION_POLICY_ENABLED = "true";
     try {
       const ctx = {
         userId: "u1",
@@ -175,8 +173,6 @@ describe("capability gaps", () => {
       assert.equal(seen.length, 0);
     } finally {
       stop();
-      if (prior === undefined) delete process.env.UNIFIED_ACTION_POLICY_ENABLED;
-      else process.env.UNIFIED_ACTION_POLICY_ENABLED = prior;
     }
   });
 

@@ -26,8 +26,6 @@ const cache = new Map<string, unknown>();
  * back to shadow mode or skip approvals.
  */
 export const PRODUCTION_FLAG_DEFAULTS = {
-  CLARIFICATION_ENFORCEMENT_ENABLED: true,
-  UNIFIED_ACTION_POLICY_ENABLED: true,
   INBOUND_QUALITY_GATE_ENABLED: true,
   EXECUTION_GRAPH_WRITES_ENABLED: false,
   RECOVERY_INCIDENTS_ENABLED: true,

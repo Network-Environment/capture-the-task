@@ -13,9 +13,6 @@ import { resetCapabilityGapNotes } from "../src/services/capabilityGap";
 import { dispatch } from "../src/tools/registry";
 
 process.env.MEMORY_FACTS_ENABLED = "false";
-process.env.CLARIFICATION_ENFORCEMENT_ENABLED = "true";
-process.env.UNIFIED_ACTION_POLICY_ENABLED = "true";
-
 function memoryCosmos(): (name: string) => Container {
   const docs = new Map<string, Record<string, unknown>>();
   let etag = 0;

@@ -56,7 +56,6 @@ import {
 import { claimInboundEvent, finishInboundEvent } from "./services/inboundReceipts";
 import { assessInboundQuality, restrainShortReply } from "./services/inboundQuality";
 import { userHasPendingCheckIn } from "./org/checkins";
-import { envFlag, PRODUCTION_FLAG_DEFAULTS } from "./config";
 import { abortError } from "./runtime/errors";
 import {
   findMutation,
@@ -500,13 +499,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
       console.error("[idea] capture failed:", err);
     }
   }
-  if (
-    planNeedsClarification(plan) &&
-    envFlag(
-      "CLARIFICATION_ENFORCEMENT_ENABLED",
-      PRODUCTION_FLAG_DEFAULTS.CLARIFICATION_ENFORCEMENT_ENABLED
-    )
-  ) {
+  if (planNeedsClarification(plan)) {
     const question = withExpiredChatNote(
       oneQuestion(
         plan.clarification ??

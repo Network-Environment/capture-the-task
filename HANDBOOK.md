@@ -539,12 +539,11 @@ destructive, scheduled, costly, or broad operations are parked with a preview
 for approval. An explicit evaluation — what do you think, is this sound, pressure-test, poke holes — is a read on the capture profile and uses the thoughtful-judgment skill. A bare “we should” is not that read. Filing an idea with no evaluation ask stays a quiet capture. Read requests go to the tool-capable agent with a read-only
 envelope; the model chooses among the user guide, live calendar, meeting summaries, memory,
 execution graph, org, and PMO tools from their capability descriptions rather
-than from phrase-specific routing. Production enforcement is on:
-`CLARIFICATION_ENFORCEMENT_ENABLED=true` and `UNIFIED_ACTION_POLICY_ENABLED=true`.
-The pre-intent triage classifier and its shadow/rollback flags were retired;
-the intent interpreter is always the classifier. Set `INBOUND_QUALITY_GATE_ENABLED=false`
-only as a narrow rollback; intent and action policy remain independently
-controlled. Activity stores the disposition and reason code for policy refusals, never the rejected text. Capability gaps are the exception: operators read unmet asks on `/admin/unmet`, which keeps the ask, the limit, and the alternative for about 30 days. Policy refusals stay reason codes and are not listed there.
+than from phrase-specific routing. Clarification before an uncertain mutation
+and the unified risk policy on every tool call are always enforced; they are
+not flags. The pre-intent triage classifier and its shadow/rollback flags were
+retired; the intent interpreter is always the classifier. Set
+`INBOUND_QUALITY_GATE_ENABLED=false` only as a narrow rollback. Activity stores the disposition and reason code for policy refusals, never the rejected text. Capability gaps are the exception: operators read unmet asks on `/admin/unmet`, which keeps the ask, the limit, and the alternative for about 30 days. Policy refusals stay reason codes and are not listed there.
 
 ### Context-rot policy (why the bot stays fast forever)
 
@@ -607,8 +606,6 @@ edit of that name survives the next deploy. For local runs, `.env`
 | `EXECUTION_GRAPH_ENABLED` | expose graph projection, recall, API, and admin view | Bicep `true` |
 | `EXECUTION_GRAPH_WRITES_ENABLED` | expose human/agent project-task mutations | GitHub repository variable, default `false` |
 | `GRAPH_WORKSPACE_ID` | shared Cosmos partition / workspace identity | Bicep `org` |
-| `CLARIFICATION_ENFORCEMENT_ENABLED` | persist and ask before uncertain mutations | repo variable; default `true` |
-| `UNIFIED_ACTION_POLICY_ENABLED` | risk-policy gate across native and MCP operations | repo variable; default `true` |
 | `INTENT_CONFIDENCE_THRESHOLD` | minimum confidence before mutation | Bicep `0.72` |
 | `INBOUND_QUALITY_GATE_ENABLED` | no-write handling for probes, fragments, noise, and safeguard bypass attempts | repo variable; default `true` |
 | `MEETING_TTL_DAYS` / `COMMITMENT_TTL_DAYS` | Cosmos TTL for meeting docs / commitments | Bicep 90 / 180 |
@@ -837,12 +834,12 @@ logging already support it. Do not pay this tax early.
    context window by `promptBudget.ts`.
 2. Every LLM call goes through `router.route()` — no direct client calls —
    so budget, the per-run cost ceiling, the abort signal, routing, and token
-   logging stay complete. Inline triage and intent prompts are part of the
+   logging stay complete. The inline intent prompt is part of the
    behavior version.
-3. With unified policy enforcement enabled, shared, destructive, scheduled,
-   costly, or broad operations—native or MCP—require a user-visible preview
-   and explicit approval. During shadow rollout, existing MCP `confirmTools`
-   remain the live minimum. Clear reversible personal captures may execute.
+3. Shared, destructive, scheduled, costly, or broad operations—native or
+   MCP—require a user-visible preview and explicit approval. This is
+   `evaluateOperation` in `dispatch()`, unconditionally; MCP `confirmTools`
+   only classify a tool's effect. Clear reversible personal captures may execute.
 4. Notes remain plain markdown in Blob with frontmatter + wikilinks.
 5. User knowledge → `notes`; agent operational knowledge → `agent-memory`;
    org structure → `org`; shared work → execution graph; dated epistemic
