@@ -34,6 +34,7 @@ import { Channel } from "./channels/types";
 import {
   evaluateOperation,
   interpretationInput,
+  markPendingAnswer,
   planNeedsClarification,
   type ChannelPolicy,
   type InterpretedIntent,
@@ -359,7 +360,11 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
   // 3. Interpret. One structured decision before anything is saved or changed.
   let plan = restrainShortReply(
     text,
-    await interpretIntent(interpretationInput(text, pending), recent, attribution, history),
+    markPendingAnswer(
+      await interpretIntent(interpretationInput(text, pending), recent, attribution, history),
+      text,
+      Boolean(pending)
+    ),
     Boolean(pending)
   );
   void logActivity({

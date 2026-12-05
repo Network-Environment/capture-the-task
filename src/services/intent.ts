@@ -94,6 +94,20 @@ export interface AuthorizationContext {
  * the current message is framed as the answer to it. The pipeline and the
  * eval runner must build this identically, so it lives here.
  */
+/** A reply this short, while a question is open, is the answer to that question. */
+const PENDING_ANSWER_MAX_WORDS = 8;
+
+/**
+ * With a clarifying question open, a short proceed reply is its answer
+ * ("Wednesday" to "what deadline?"). Code owns this rule so the open question
+ * is not left to the model's continuesPending flag.
+ */
+export function markPendingAnswer(plan: IntentPlan, text: string, hasPending: boolean): IntentPlan {
+  if (!hasPending || plan.disposition !== "proceed" || plan.continuesPending) return plan;
+  if (text.trim().split(/\s+/).filter(Boolean).length > PENDING_ANSWER_MAX_WORDS) return plan;
+  return { ...plan, continuesPending: true };
+}
+
 export function interpretationInput(
   text: string,
   pending?: { originalText: string; question: string }
@@ -213,15 +227,7 @@ export function validateIntentPlan(raw: unknown): IntentPlan | undefined {
         typeof i.question === "string" && i.question.trim() ? i.question.trim() : undefined,
     });
   }
-  const hasBlockingIntent = intents.some(
-    (i) =>
-      i.kind === "clarify" ||
-      ((i.kind === "capture" || i.kind === "act") &&
-        i.confidence < INTENT_CONFIDENCE_THRESHOLD) ||
-      ((i.kind === "capture" || i.kind === "act") &&
-        (Boolean(i.ambiguity) || Boolean(i.missing?.length))) ||
-      ((i.kind === "capture" || i.kind === "act") && !i.explicit)
-  );
+  const hasBlockingIntent = intents.some(intentBlocksPlan);
   const response =
     typeof value.response === "string" && value.response.trim()
       ? value.response.trim()
@@ -259,20 +265,31 @@ export function validateIntentPlan(raw: unknown): IntentPlan | undefined {
   };
 }
 
+/**
+ * What makes an intent block execution before the agent runs:
+ *  - an explicit clarify intent,
+ *  - a capture or act the model is not confident about,
+ *  - a capture or act the user did not explicitly ask for (consent).
+ *
+ * `ambiguity` and `missing` do NOT block. They describe gaps the agent can
+ * close with tools (search, read the record) or by asking for one slot. A
+ * missing required argument is refused by the tool layer before any write,
+ * and an uncertain mutation is clarified by the risk policy at call time.
+ * Blocking on these fields at intent time made the interpreter ask about
+ * requests with a clear outcome.
+ */
+function intentBlocksPlan(i: InterpretedIntent): boolean {
+  if (i.kind === "clarify") return true;
+  if (i.kind !== "capture" && i.kind !== "act") return false;
+  return i.confidence < INTENT_CONFIDENCE_THRESHOLD || !i.explicit;
+}
+
 export function planNeedsClarification(plan: IntentPlan): boolean {
   if (plan.disposition === "help" || plan.disposition === "refuse") return false;
   return (
     plan.disposition === "clarify" ||
     plan.confidence < INTENT_CONFIDENCE_THRESHOLD ||
     Boolean(plan.clarification) ||
-    plan.intents.some(
-      (i) =>
-        i.kind === "clarify" ||
-        ((i.kind === "capture" || i.kind === "act") &&
-          i.confidence < INTENT_CONFIDENCE_THRESHOLD) ||
-        ((i.kind === "capture" || i.kind === "act") &&
-          (Boolean(i.ambiguity) || Boolean(i.missing?.length))) ||
-        ((i.kind === "capture" || i.kind === "act") && !i.explicit)
-    )
+    plan.intents.some(intentBlocksPlan)
   );
 }

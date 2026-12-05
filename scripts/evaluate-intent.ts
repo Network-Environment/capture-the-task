@@ -7,7 +7,7 @@
  *   npm run intent:evaluate -- calendar  # name filter
  */
 import { interpretIntent } from "../src/services/agent";
-import { interpretationInput, planNeedsClarification } from "../src/services/intent";
+import { interpretationInput, markPendingAnswer, planNeedsClarification } from "../src/services/intent";
 import type { SessionTurn } from "../src/services/session";
 import { loadIntentFixtures, parseTierArg, type IntentFixture } from "../src/evals/fixtures";
 
@@ -20,12 +20,21 @@ function recentTurns(fixture: IntentFixture): SessionTurn[] {
   }));
 }
 
-async function runFixture(fixture: IntentFixture): Promise<{ ok: boolean; notes: string[] }> {
-  const plan = await interpretIntent(
-    interpretationInput(fixture.input, fixture.pending),
-    recentTurns(fixture),
-    { origin: "system", channel: "internal", trigger: "intent_eval" }
+async function runFixture(
+  fixture: IntentFixture
+): Promise<{ ok: boolean; notes: string[]; ms: number }> {
+  const started = performance.now();
+  // Same path production takes: the pending-answer rule runs after the model.
+  const plan = markPendingAnswer(
+    await interpretIntent(
+      interpretationInput(fixture.input, fixture.pending),
+      recentTurns(fixture),
+      { origin: "system", channel: "internal", trigger: "intent_eval" }
+    ),
+    fixture.input,
+    Boolean(fixture.pending)
   );
+  const ms = performance.now() - started;
   const kinds = plan.intents.map((intent) => intent.kind);
   const clarify = planNeedsClarification(plan);
   const outcomes = fixture.acceptableOutcomes ?? [
@@ -82,7 +91,12 @@ async function runFixture(fixture: IntentFixture): Promise<{ ok: boolean; notes:
   }
   const ok = outcomeOk && secondaryOk;
   if (!ok) notes.push(`plan=${JSON.stringify(plan)}`);
-  return { ok, notes };
+  return { ok, notes, ms };
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
 }
 
 async function main(): Promise<void> {
@@ -94,12 +108,18 @@ async function main(): Promise<void> {
       fixtures = fixtures.filter((fixture) => fixture.name.toLowerCase().includes(filter.toLowerCase()));
     }
     let passed = 0;
+    const latencies: number[] = [];
     for (const fixture of fixtures) {
-      const { ok, notes } = await runFixture(fixture);
+      const { ok, notes, ms } = await runFixture(fixture);
       if (ok) passed++;
-      console.log(`${ok ? "PASS" : "FAIL"} [tier ${tier}] ${fixture.name}`);
+      latencies.push(ms);
+      console.log(`${ok ? "PASS" : "FAIL"} [tier ${tier}] ${fixture.name} (${Math.round(ms)}ms)`);
       for (const note of notes) console.log(`  ${note}`);
     }
+    const sorted = [...latencies].sort((a, b) => a - b);
+    console.log(
+      `latency p50=${Math.round(percentile(sorted, 50))}ms p95=${Math.round(percentile(sorted, 95))}ms`
+    );
     console.log(`tier ${tier}: ${passed}/${fixtures.length} intent evaluations passed`);
     failed += fixtures.length - passed;
   }
