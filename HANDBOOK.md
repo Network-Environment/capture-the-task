@@ -679,9 +679,18 @@ deployment, `gpt-5-mini` on `standard`, and `text-embedding-3-small` on
 `embed`. `PREMIUM_DEPLOYMENT` points at `standard` until a larger deployment
 exists. List prices for those deployment names live in `src/services/modelCost.ts`;
 update them when a deployment is pointed at a different model. Verify
-availability in your region's Foundry catalog. Claude deployments are created
-in the Foundry portal, then `STANDARD_DEPLOYMENT` or `PREMIUM_DEPLOYMENT` is
-pointed at them via Bicep param or app setting. `config/model.routes.json`
+availability in your region's Foundry catalog.
+
+Model candidates are deployed through IaC, not the portal. `infra/eval-models.bicep`
+defines eval-only deployments (`eval-intent-gpt54mini`, `eval-agent-gpt55`,
+`eval-agent-gpt62sol`) on the existing Foundry account. The manual
+`model-candidates` workflow deploys them with the same `production` OIDC
+environment as `deploy.yml`; `infra/main.bicep` and production app settings do
+not change. To compare a candidate, run `intent-eval` manually with
+`cheap_deployment` / `standard_deployment` set to the candidate name. Promoting
+one to production means changing the `cheap`/`standard` params in `main.bicep`
+and `deploy.yml`, then merging to `main`. Claude-family models also need an
+Anthropic client in the router before they can serve traffic. `config/model.routes.json`
 `fallbacks` switch task class only after the single Foundry circuit is
 already open. They are not a second region or a second provider.
 

@@ -1,0 +1,73 @@
+name: model-candidates
+
+# Manually deploys eval-only model candidates to the existing Foundry account.
+# Production deployments (cheap/standard/embed) are owned by infra/main.bicep and
+# are not touched here. Compare candidates with the intent-eval workflow_dispatch
+# inputs, then remove them once a decision is made.
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_intent_candidate:
+        description: "Deploy eval-intent-gpt54mini (gpt-5.4-mini)"
+        type: boolean
+        default: true
+      deploy_agent_gpt55:
+        description: "Deploy eval-agent-gpt55 (gpt-5.5)"
+        type: boolean
+        default: true
+      deploy_agent_gpt62sol:
+        description: "Deploy eval-agent-gpt62sol (gpt-6.2-sol)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  id-token: write   # OIDC federation to Azure — no stored secrets/credentials
+  contents: read
+
+env:
+  RESOURCE_GROUP: rg-taskbrain
+
+jobs:
+  candidates:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Compile Bicep
+        run: az bicep build --file infra/eval-models.bicep --stdout >/dev/null
+      - name: Deploy eval-only candidate deployments
+        env:
+          DEPLOY_INTENT: ${{ inputs.deploy_intent_candidate }}
+          DEPLOY_GPT55: ${{ inputs.deploy_agent_gpt55 }}
+          DEPLOY_GPT62SOL: ${{ inputs.deploy_agent_gpt62sol }}
+        run: |
+          ACCOUNT=$(az cognitiveservices account list -g "$RESOURCE_GROUP" \
+            --query "[?kind=='AIServices'].name | [0]" -o tsv)
+          test -n "$ACCOUNT" || { echo "no AIServices account in $RESOURCE_GROUP"; exit 1; }
+          echo "Foundry account: $ACCOUNT"
+          az deployment group create \
+            -g "$RESOURCE_GROUP" \
+            -f infra/eval-models.bicep \
+            --mode Incremental \
+            -p foundryAccountName="$ACCOUNT" \
+               deployIntentCandidate="$DEPLOY_INTENT" \
+               deployAgentGpt55="$DEPLOY_GPT55" \
+               deployAgentGpt62Sol="$DEPLOY_GPT62SOL" \
+            --query properties.outputs -o json
+      - name: List deployments on the Foundry account
+        run: |
+          ACCOUNT=$(az cognitiveservices account list -g "$RESOURCE_GROUP" \
+            --query "[?kind=='AIServices'].name | [0]" -o tsv)
+          az cognitiveservices account deployment list -g "$RESOURCE_GROUP" -n "$ACCOUNT" \
+            --query "[].{name:name, model:properties.model.name, version:properties.model.version, state:properties.provisioningState}" \
+            -o table

@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: "0 11 * * *"
   workflow_dispatch:
+    inputs:
+      cheap_deployment:
+        description: "Override CHEAP_DEPLOYMENT (intent tier), e.g. eval-intent-gpt54mini. Empty = production."
+        required: false
+        default: ""
+      standard_deployment:
+        description: "Override STANDARD_DEPLOYMENT (agent tier), e.g. eval-agent-gpt55. Empty = production."
+        required: false
+        default: ""
 
 concurrency:
   group: intent-eval
@@ -41,6 +50,13 @@ jobs:
             VAL=$(jq -r --arg k "$KEY" '.[] | select(.name==$k) | .value' <<<"$SETTINGS")
             [ -n "$VAL" ] && [ "$VAL" != "null" ] && printf '%s=%s\n' "$KEY" "$VAL" >> "$GITHUB_ENV"
           done
+          # Manual candidate comparison only. Later GITHUB_ENV writes win, so these
+          # override production names for the eval steps; the scheduled run has no inputs.
+          if [ -n "$CHEAP_OVERRIDE" ]; then printf 'CHEAP_DEPLOYMENT=%s\n' "$CHEAP_OVERRIDE" >> "$GITHUB_ENV"; echo "override CHEAP_DEPLOYMENT=$CHEAP_OVERRIDE"; fi
+          if [ -n "$STANDARD_OVERRIDE" ]; then printf 'STANDARD_DEPLOYMENT=%s\n' "$STANDARD_OVERRIDE" >> "$GITHUB_ENV"; echo "override STANDARD_DEPLOYMENT=$STANDARD_OVERRIDE"; fi
+        env:
+          CHEAP_OVERRIDE: ${{ inputs.cheap_deployment }}
+          STANDARD_OVERRIDE: ${{ inputs.standard_deployment }}
       - name: Evaluate tier 1 intent fixtures (gating)
         run: npm run intent:evaluate -- --tier 1
       - name: Evaluate tier 1 agent tool fixtures (gating)
