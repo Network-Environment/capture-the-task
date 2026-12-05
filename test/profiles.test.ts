@@ -9,6 +9,7 @@ import { nativeToolCatalog } from "../src/tools/registry";
 interface Profile {
   tools: "*" | string[];
   skills?: string[];
+  context?: string[];
 }
 
 const agents = loadConfig<{ default: string; profiles: Record<string, Profile> }>("agents");
@@ -50,6 +51,17 @@ describe("agent profiles", () => {
     for (const name of TEAM_ONLY) assert.ok(!tools.includes(name), `capture must not offer ${name}`);
     assert.ok(!tools.some((name) => name.startsWith("smartsheet")), "capture must not offer Smartsheet");
     assert.ok(tools.length <= 30, `capture offers ${tools.length} tools; keep it small`);
+    assert.deepEqual(agents.profiles.capture.context ?? [], [], "capture must not load team context blocks");
+  });
+
+  it("team context blocks are declared, not implied", () => {
+    assert.deepEqual(agents.profiles.team.context, ["org", "checkins"]);
+    assert.ok(agents.profiles.pmo.context?.includes("smartsheet-catalog"));
+    for (const [name, profile] of Object.entries(agents.profiles)) {
+      for (const block of profile.context ?? []) {
+        assert.ok(["org", "checkins", "smartsheet-catalog"].includes(block), `${name}: unknown context ${block}`);
+      }
+    }
   });
 
   it("team and pmo exist and own their domains", () => {

@@ -296,7 +296,12 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
     pending = undefined;
   }
 
-  const checkInOpen = await userHasPendingCheckIn(userId).catch(() => false);
+  // A pending team check-in only changes the gate's view of a short reply
+  // ("done", "blocked"), so only look it up when that could matter.
+  const checkInOpen =
+    !pending && text.length <= 60
+      ? await userHasPendingCheckIn(userId).catch(() => false)
+      : false;
   const quality = assessInboundQuality(
     text,
     recent,

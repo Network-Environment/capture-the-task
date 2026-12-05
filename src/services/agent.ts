@@ -366,11 +366,15 @@ export async function respondConversationally(
   return visibleReply(choice?.message?.content, choice?.finish_reason);
 }
 
+/** Prompt blocks a profile pays for on every run. Unlisted blocks are not fetched. */
+type ProfileContext = "org" | "checkins" | "smartsheet-catalog";
+
 interface AgentProfile {
   description: string;
   route: TaskClass;
   tools: "*" | string[];
   skills?: string[];
+  context?: ProfileContext[];
   persona: string;
 }
 
@@ -510,15 +514,14 @@ export async function runAgent(
     tools = tools.filter((tool) => tool.function.name !== "ask_user");
   }
   const lessons = await lessonsPromptBlock(ctx.userId, userMessage);
-  const catalog = name === "pmo" || profile.tools === "*" || (Array.isArray(profile.tools) && profile.tools.some((t) => t.startsWith("smartsheet")))
-    ? catalogPromptBlock()
-    : "";
+  const wants = new Set(profile.context ?? []);
+  const catalog = wants.has("smartsheet-catalog") ? catalogPromptBlock() : "";
   const skills = agentSkillsPromptBlock(profile.skills) + (await savedSkillsPromptBlock(ctx.userId));
   const persistTrace = () => {
     if (ctx.toolTrace?.length) void recordToolTrace(ctx.userId, ctx.toolTrace);
   };
-  const orgBlock = await orgPromptBlock(ctx.userId);
-  const checkInBlock = await checkInPromptBlock(ctx.userId).catch(() => "");
+  const orgBlock = wants.has("org") ? await orgPromptBlock(ctx.userId) : "";
+  const checkInBlock = wants.has("checkins") ? await checkInPromptBlock(ctx.userId).catch(() => "") : "";
   void logActivity({
     type: "agent_turn",
     userId: ctx.userId,
