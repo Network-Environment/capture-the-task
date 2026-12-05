@@ -72,12 +72,19 @@ async function main(): Promise<void> {
       fixtures = fixtures.filter((fixture) => fixture.name.toLowerCase().includes(filter.toLowerCase()));
     }
     let passed = 0;
+    const latencies: number[] = [];
     for (const fixture of fixtures) {
+      const started = performance.now();
       const { ok, notes } = await runFixture(fixture, readEnvelope);
+      const ms = performance.now() - started;
+      latencies.push(ms);
       if (ok) passed++;
-      console.log(`${ok ? "PASS" : "FAIL"} [tier ${tier}] ${fixture.name}`);
+      console.log(`${ok ? "PASS" : "FAIL"} [tier ${tier}] ${fixture.name} (${Math.round(ms)}ms)`);
       for (const note of notes) console.log(`  ${note}`);
     }
+    const sorted = [...latencies].sort((a, b) => a - b);
+    const pct = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? 0;
+    console.log(`latency p50=${Math.round(pct(50))}ms p95=${Math.round(pct(95))}ms`);
     console.log(`tier ${tier}: ${passed}/${fixtures.length} agent tool evaluations passed`);
     failed += fixtures.length - passed;
   }

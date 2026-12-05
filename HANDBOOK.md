@@ -564,7 +564,11 @@ notes remain valid inputs.
 The shared intent interpreter then resolves recent references, splits
 genuinely separate requests, records explicitness and confidence, and assigns
 `proceed`, `clarify`, `help`, or `refuse` before execution. Invalid output fails
-closed to clarification. Clear reversible personal captures proceed; shared,
+closed to clarification. Clarification comes from an explicit clarify intent, low
+confidence, or missing consent. Ambiguous or missing details alone do not stop a
+request: the agent finds them with tools, the tool layer refuses a write whose
+required argument is absent, and the risk policy clarifies an uncertain mutation
+at call time. A short reply while a question is open is its answer. Clear reversible personal captures proceed; shared,
 destructive, scheduled, costly, or broad operations are parked with a preview
 for approval. An explicit evaluation — what do you think, is this sound, pressure-test, poke holes — is a read on the capture profile and uses the thoughtful-judgment skill. A bare “we should” is not that read. Filing an idea with no evaluation ask stays a quiet capture. A reply that answers an earlier clarifying question runs as a read (it can use read tools, never writes) and never asks a second question. A request with no domain runs on the capture profile and is logged as `domain_missing` in the activity log. Read requests go to the tool-capable agent with a read-only
 envelope; the model chooses among the user guide, live calendar, meeting summaries, memory,
@@ -609,7 +613,10 @@ These config files change behavior without code:
 - **`config/evals/`** — `intent.tier{1,2}.json` and `agent.tier{1,2}.json`.
   Tier 1 gates `intent-eval.yml`; tier 2 is informational. Run locally with
   `npm run intent:evaluate -- --tier 1` / `npm run agent:evaluate -- --tier 1`
-  (needs Foundry credentials). `npm run evals:export` pulls recent real
+  (needs Foundry credentials). `intent.holdout.json` is a held-out set, run with
+  `npm run intent:evaluate -- --file config/evals/intent.holdout.json`; never tune
+  prompts against it. Both evals report per-case latency p50/p95. The agent eval
+  grades the live interactive read envelope, the same tools a user's turn gets. `npm run evals:export` pulls recent real
   requests and their intent plans into `candidates.local.json` for labeling.
 - **`config/skills.json`** — repeatable TaskBrain workflows injected into
   profiles. A skill defines when it applies, required tools, and ordered
