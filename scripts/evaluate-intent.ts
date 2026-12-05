@@ -71,6 +71,14 @@ async function runFixture(fixture: IntentFixture): Promise<{ ok: boolean; notes:
       secondaryOk = false;
       notes.push("expected continuesPending=true");
     }
+    if (fixture.expectedEvaluation !== undefined) {
+      const reads = plan.intents.filter((intent) => intent.kind === "read");
+      const evaluated = reads.some((intent) => intent.evaluation === true);
+      if (evaluated !== fixture.expectedEvaluation) {
+        secondaryOk = false;
+        notes.push(`expected evaluation=${fixture.expectedEvaluation} on a read intent`);
+      }
+    }
   }
   const ok = outcomeOk && secondaryOk;
   if (!ok) notes.push(`plan=${JSON.stringify(plan)}`);

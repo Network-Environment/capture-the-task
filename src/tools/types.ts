@@ -56,6 +56,8 @@ export interface ToolContext {
   onProgress?: (text: string) => Promise<void> | void;
   /** A question was already asked in this conversation. Do not ask another. */
   questionAlreadyAsked?: boolean;
+  /** The interpreter marked this read as an explicit evaluation; judgment reads are required first. */
+  evaluationRequested?: boolean;
 }
 
 /** Registry-level facts a handler may need; passed in so domain modules never import the registry. */

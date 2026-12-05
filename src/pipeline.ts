@@ -24,15 +24,8 @@ import {
 } from "./services/agent";
 import { saveNote, deleteNote, appendToNote } from "./services/brain";
 import { retainFromCapture } from "./memory/retain";
-import { getOpenQuestion, setPendingClarification, openQuestionExpired, isUndoCommand, getLastCapture, setLastCapture, getOpenIdea, setOpenIdea, getConversationContext, sessionScopeId, hadEarlierThread, messageDependsOnEarlierChat, withExpiredChatNote, type PromptHistory, type SessionTurn } from "./services/session";
-import {
-  continueWithoutAnotherQuestion,
-  ideaTitleFrom,
-  isIdeaSeed,
-  oneQuestion,
-  shouldAppendToOpenIdea,
-  wantsResearch,
-} from "./services/ideaCapture";
+import { getOpenQuestion, setPendingClarification, openQuestionExpired, isUndoCommand, getLastCapture, setLastCapture, getConversationContext, sessionScopeId, hadEarlierThread, messageDependsOnEarlierChat, withExpiredChatNote, type PromptHistory, type SessionTurn } from "./services/session";
+import { continueWithoutAnotherQuestion, oneQuestion } from "./services/question";
 import { recordConversationTurn } from "./services/sessionFold";
 import { logActivity } from "./services/activityLog";
 import { handleApprovalCommand } from "./services/approvals";
@@ -205,8 +198,6 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
     }
     const removed = await deleteNote(userId, capture.id, capture.path);
     await setLastCapture(userId, captureScopeId, undefined);
-    const open = await getOpenIdea(userId, captureScopeId);
-    if (open?.id === capture.id) await setOpenIdea(userId, captureScopeId, undefined);
     const body = removed
       ? `Removed **${capture.title}** from your brain. Microsoft To Do items are not reversed from chat.`
       : `I couldn’t find **${capture.title}** in the brain anymore, so there was nothing left to delete.`;
@@ -244,23 +235,9 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
     dependsOnEarlier,
     hadEarlierThread: contextEmpty && dependsOnEarlier ? await hadEarlierThread(userId) : false,
   };
-  let ideaLine = "";
-  let ideaRef: string | undefined;
-  const withIdea = (out: Outbound): Outbound => {
+  const withFallbackBody = (out: Outbound): Outbound => {
     const body = out.body?.trim() ? out.body : EMPTY_REPLY_FALLBACK;
-    if (!ideaLine) {
-      return body === out.body
-        ? out
-        : { ...out, body, summaryLine: body.slice(0, 200) };
-    }
-    const references = [...new Set([...(out.references ?? []), ...(ideaRef ? [ideaRef] : [])])];
-    const combined = `${ideaLine}\n\n${body}`.trim();
-    return {
-      ...out,
-      body: combined,
-      summaryLine: out.summaryLine?.trim() ? out.summaryLine : combined.slice(0, 200),
-      references: references.length ? references : undefined,
-    };
+    return body === out.body ? out : { ...out, body, summaryLine: body.slice(0, 200) };
   };
   const remember = (
     role: "user" | "assistant",
@@ -443,16 +420,6 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
       ],
     };
   }
-  if (plan.disposition === "proceed") {
-    plan = {
-      ...plan,
-      intents: plan.intents.map((intent) =>
-        intent.kind === "respond" && wantsResearch(`${text}\n${intent.standalone}`)
-          ? { ...intent, kind: "read" as const }
-          : intent
-      ),
-    };
-  }
   input.questionAlreadyAsked = askedAlready;
   await remember("user", text, {
     intent: plan.intents.map((i) => i.kind).join(","),
@@ -487,23 +454,6 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
       summaryLine: response.slice(0, 200),
     };
   }
-  if (plan.disposition === "proceed" || plan.disposition === "clarify") {
-    try {
-      const kept = await retainConversationIdea(
-        input,
-        text,
-        source,
-        plan,
-        askedAlready
-      );
-      if (kept) {
-        ideaLine = kept.line;
-        ideaRef = kept.id;
-      }
-    } catch (err) {
-      console.error("[idea] capture failed:", err);
-    }
-  }
   if (planNeedsClarification(plan)) {
     const question = withExpiredChatNote(
       oneQuestion(
@@ -521,7 +471,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
       question,
       createdAt: new Date().toISOString(),
     });
-    const out = withIdea({
+    const out = withFallbackBody({
       title: "Need one detail",
       body: question,
       tags: [],
@@ -545,7 +495,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
   }
   if (pending) await setPendingClarification(userId, input.conversationId, undefined);
   // 4. Execute.
-  const out = withIdea(await executePlan(input, plan, recent, source, history));
+  const out = withFallbackBody(await executePlan(input, plan, recent, source, history));
   await remember("assistant", out.summaryLine, {
     intent: plan.intents.map((i) => i.kind).join(","),
     outcome: out.summaryLine,
@@ -690,6 +640,7 @@ async function executeIntent(
         signal: input.signal,
         onProgress: input.onProgress,
         questionAlreadyAsked: input.questionAlreadyAsked,
+        evaluationRequested: intent.evaluation === true,
     };
     const result = await runAgent(ctx, intent.standalone, profile, recent, history);
     return agentOutbound(ctx, result, "TaskBrain");
@@ -784,50 +735,6 @@ async function executeIntent(
   };
 }
 
-async function retainConversationIdea(
-  input: CaptureInput,
-  text: string,
-  source: "text" | "voice",
-  plan: IntentPlan,
-  answeringQuestion: boolean
-): Promise<{ line: string; id?: string } | undefined> {
-  const policy =
-    input.policy ?? channelPolicy(input.channel, { allowActions: input.allowActions ?? false });
-  if (policy.scope === "group") return undefined;
-  if (plan.intents.some((intent) => intent.kind === "capture")) return undefined;
-  const scopeId = sessionScopeId(input.conversationId, policy.scope);
-  const open = await getOpenIdea(input.userId, scopeId);
-  const attribution = {
-    origin: "user_message" as const,
-    channel: input.channel,
-    inputMode: source,
-    traceId: input.traceId,
-  };
-  if (open && shouldAppendToOpenIdea(text, open, answeringQuestion)) {
-    const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
-    const ok = await appendToNote(
-      input.userId,
-      open.id,
-      open.path,
-      `Update ${stamp}: ${text.trim()}`,
-      attribution
-    );
-    if (ok) {
-      await setOpenIdea(input.userId, scopeId, { ...open, updatedAt: new Date().toISOString() });
-      return { line: `I added that to **${open.title}**.`, id: open.id };
-    }
-  }
-  if (!isIdeaSeed(text)) return undefined;
-  const title = ideaTitleFrom(text);
-  const saved = await fileCapturedNote(
-    input,
-    input.userId,
-    { kind: "idea", title, body: text.trim(), tags: ["idea"], source },
-    attribution
-  );
-  return { line: `I filed this as an idea: **${title}**.`, id: saved.id };
-}
-
 async function fileCapturedNote(
   input: CaptureInput,
   userId: string,
@@ -864,14 +771,6 @@ async function fileCapturedNote(
       title: note.title,
       createdAt: new Date().toISOString(),
     });
-    if (note.kind === "idea") {
-      await setOpenIdea(userId, scopeId, {
-        id: saved.id,
-        path: saved.path,
-        title: note.title,
-        updatedAt: new Date().toISOString(),
-      });
-    }
   }
   return saved;
 }

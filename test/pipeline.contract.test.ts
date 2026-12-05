@@ -221,7 +221,7 @@ describe("processCapture response contract", () => {
     assert.match(out.body, /Prepared the row change/);
   });
 
-  it("falls back to the Smartsheet keyword check when the domain is missing", async () => {
+  it("runs on the default capture profile when the domain is missing; no keyword routing", async () => {
     const text = "Update the risk register status row for commissioning.";
     setInterpretIntentForTests(async () => actPlan(text));
     let profile: string | undefined;
@@ -236,7 +236,7 @@ describe("processCapture response contract", () => {
       policy: channelPolicy("teams", { scope: "private", allowActions: true }),
       text,
     });
-    assert.equal(profile, "pmo");
+    assert.equal(profile, "capture");
   });
 
   it("routes TaskBrain cards to the team profile and rejects invented approval ids", async () => {
@@ -338,35 +338,31 @@ describe("processCapture response contract", () => {
     assert.doesNotMatch(result, /approve pa-/);
   });
 
-  it("files a new idea, asks once, then continues without an empty reply", async () => {
+  it("files an idea only when the interpreter says so; a clarification files nothing, and the continuation is a read", async () => {
     const userId = "user-idea";
     const conversationId = "conv-idea";
     const policy = channelPolicy("imessage", { scope: "private", allowActions: true });
     const firstText =
       "We would like to further establish and grow the business in Texas for APEX. We need office space that has storage for trucks.";
     const saved: string[] = [];
-    const appended: string[] = [];
     setSaveNoteForTests(async (_user, note) => {
       saved.push(note.kind);
       return { id: "idea-apex", path: "user/idea-apex.md" };
     });
-    setAppendToNoteForTests(async (_user, id) => {
-      appended.push(id);
-      return true;
-    });
+    const question = "Should I run a statewide market scan? Also, what is your deadline and budget?";
     setInterpretIntentForTests(async () => ({
       disposition: "clarify",
       reason: "insufficient_context",
       confidence: 0.8,
       assumptions: [],
-      clarification: "Should I run a statewide market scan? Also, what is your deadline and budget?",
+      clarification: question,
       intents: [
         {
           kind: "clarify",
           standalone: firstText,
           confidence: 0.8,
           explicit: false,
-          question: "Should I run a statewide market scan? Also, what is your deadline and budget?",
+          question,
         },
       ],
     }));
@@ -377,15 +373,20 @@ describe("processCapture response contract", () => {
       policy,
       text: firstText,
     });
-    assert.deepEqual(saved, ["idea"]);
-    assert.match(first.body, /filed this as an idea/i);
+    // No regex idea filing: the clarification is the only thing this turn does.
+    assert.deepEqual(saved, []);
     assert.match(first.body, /statewide market scan/i);
     assert.doesNotMatch(first.body, /deadline/i);
+    assert.doesNotMatch(first.body, /filed this as an idea/i);
     assert.doesNotMatch(first.body, /expired/i);
 
+    // The reply to the open question continues the request as a read: the agent runs with
+    // the original request and is told not to ask again.
     let researched = false;
-    setRunAgentForTests(async () => {
+    let continuedRequest = "";
+    setRunAgentForTests(async (_ctx, message) => {
       researched = true;
+      continuedRequest = message;
       return "Here is the outline, assuming data centers first.";
     });
     const secondText = "Focus first on building the business plan and all of the considerations";
@@ -397,37 +398,13 @@ describe("processCapture response contract", () => {
       text: secondText,
     });
     assert.equal(researched, true);
-    assert.deepEqual(appended, ["idea-apex"]);
-    assert.match(second.body, /added that/i);
+    assert.match(continuedRequest, /Do not ask another question/);
+    assert.match(continuedRequest, /You already asked/);
     assert.match(second.body, /outline/);
     assert.doesNotMatch(second.body, /deadline|which sections/i);
+    assert.deepEqual(saved, []);
 
-    setInterpretIntentForTests(async () => ({
-      disposition: "proceed",
-      reason: "understood",
-      confidence: 0.95,
-      assumptions: [],
-      intents: [
-        {
-          kind: "respond",
-          standalone: "You tell me what areas are in most demand",
-          confidence: 0.95,
-          explicit: true,
-        },
-      ],
-    }));
-    setRunAgentForTests(async () => "");
-    const third = await processCapture({
-      userId,
-      channel: "imessage",
-      conversationId,
-      policy,
-      text: "You tell me what areas are in most demand for generator service around data centers",
-    });
-    assert.match(third.body, /didn.t get that answer out/i);
-    assert.match(third.body, /added that/i);
-    assert.notEqual(third.body.trim(), "TaskBrain");
     setSaveNoteForTests(async () => ({ id: "note-1", path: "user/note-1.md" }));
-    setAppendToNoteForTests(undefined);
   });
+
 });

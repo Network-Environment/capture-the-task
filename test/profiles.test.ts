@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadConfig } from "../src/config";
 import { validateIntentPlan } from "../src/services/intent";
-import { DEFAULT_PROFILE, inferDomain, profileForDomain, profileForIntent } from "../src/services/profiles";
+import { DEFAULT_PROFILE, profileForDomain, profileForIntent } from "../src/services/profiles";
 import { nativeToolCatalog } from "../src/tools/registry";
 
 interface Profile {
@@ -91,17 +91,35 @@ describe("agent profiles", () => {
     }
   });
 
-  it("domain selects the profile; missing domain falls back by keyword", () => {
+  it("domain selects the profile; a missing domain runs on capture, with no keyword routing", () => {
     assert.equal(profileForDomain("assistant"), "capture");
     assert.equal(profileForDomain("smartsheet"), "pmo");
     assert.equal(profileForDomain("team"), "team");
     assert.equal(profileForDomain(undefined), "capture");
-    assert.equal(inferDomain("update the risk register row"), "smartsheet");
-    assert.equal(inferDomain("on that card add two roles"), "team");
-    assert.equal(inferDomain("move my meeting with Joe to Friday"), "assistant");
     assert.equal(profileForIntent({ kind: "act", standalone: "x", domain: "team" }), "team");
     assert.equal(profileForIntent({ kind: "capture", standalone: "x", domain: "team" }), "capture");
-    assert.equal(profileForIntent({ kind: "read", standalone: "what's on my calendar" }), "capture");
+    // The interpreter omitted the domain: a Smartsheet-looking request still runs on capture.
+    assert.equal(
+      profileForIntent({ kind: "act", standalone: "update the risk register row" }),
+      "capture"
+    );
+  });
+
+  it("validateIntentPlan keeps evaluation on reads only", () => {
+    const plan = validateIntentPlan({
+      disposition: "proceed",
+      reason: "understood",
+      confidence: 0.9,
+      assumptions: [],
+      intents: [
+        { kind: "read", standalone: "judge the move", confidence: 0.9, explicit: true, domain: "assistant", evaluation: true },
+        { kind: "read", standalone: "look up notes", confidence: 0.9, explicit: true, evaluation: "yes" },
+        { kind: "act", standalone: "move it", confidence: 0.9, explicit: true, domain: "team", evaluation: true },
+      ],
+    });
+    assert.equal(plan.intents[0].evaluation, true);
+    assert.equal(plan.intents[1].evaluation, undefined);
+    assert.equal(plan.intents[2].evaluation, undefined);
   });
 
   it("validateIntentPlan keeps domain on reads and acts only", () => {

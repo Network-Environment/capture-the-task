@@ -19,11 +19,6 @@ export function agentSkillCatalog(): { name: string; skill: AgentSkill }[] {
 
 const JUDGMENT_READ_TOOLS = ["recall_notes", "recall_memory", "search_execution_graph"] as const;
 
-/** An explicit evaluation of a plan. "What do you think they mean?" is not one. */
-export function explicitEvaluationRequest(text: string): boolean {
-  return /\bwhat do you think of\b|\bis this sound\b|\bpressure[-\s]?test\b|\bpoke holes\b/i.test(text);
-}
-
 /** Record reads the thoughtful-judgment skill requires before an answer. */
 export function judgmentReadToolNames(available: Iterable<string>): string[] {
   const have = new Set(available);

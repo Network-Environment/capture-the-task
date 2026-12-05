@@ -36,7 +36,7 @@ import { chunkEvidence, renderEvidence, unsupportedLimitation, verifierShadow, v
 import { condensedBlock, renderTurnLine, turnBody, type PromptHistory, type SessionTurn } from "./session";
 import { loadConfig } from "../config";
 import { catalogPromptBlock } from "./smartsheet";
-import { agentSkillsPromptBlock, explicitEvaluationRequest, judgmentReadToolNames } from "./agentSkills";
+import { agentSkillsPromptBlock, judgmentReadToolNames } from "./agentSkills";
 import { recordToolTrace, savedSkillsPromptBlock } from "./savedSkills";
 import { checkInPromptBlock } from "../org/checkins";
 import { orgPromptBlock } from "../org/store";
@@ -58,7 +58,7 @@ Return:
 "response":"brief safe response for help/refuse, otherwise empty","confidence":0-1,"assumptions":[],"continuesPending":false,
 "clarification":"optional focused question","intents":[{
 "kind":"respond|read|capture|act|clarify","standalone":"complete context-resolved wording",
-"domain":"assistant|smartsheet|team","confidence":0-1,"explicit":true|false,"captureKind":"task|idea|reference",
+"domain":"assistant|smartsheet|team","evaluation":true|false,"confidence":0-1,"explicit":true|false,"captureKind":"task|idea|reference",
 "title":"short title","detail":"useful detail","due":"ISO date","tags":[],
 "links":[],"ambiguity":"material uncertainty","missing":[],"question":"focused question"}]}
 
@@ -99,8 +99,8 @@ Kinds:
 - capture: a personal task, idea, or reference the user clearly wants retained.
 - read: retrieve, inspect, or evaluate information without changing it. An explicit
   evaluation (what do you think of this, is this sound, pressure-test, poke holes) is one
-  read intent, explicit true, proceed/understood, even when the record may be thin; it is
-  never capture, respond, or clarify. "You tell me", market demand, business-plan
+  read intent, explicit true, evaluation true, proceed/understood, even when the record
+  may be thin; it is never capture, respond, or clarify. "You tell me", market demand, business-plan
   considerations, and "what are the relevant pieces" are also one read, explicit true.
   A bare "we should" or "should we" without that evaluation ask is not this read.
 - act: change, schedule, cancel, complete, publish, assign, or operate on a system.
@@ -530,7 +530,7 @@ export async function runAgent(
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     if (requestAborted(ctx)) throw abortError();
     const judgmentReads =
-      round === 0 && explicitEvaluationRequest(userMessage)
+      round === 0 && ctx.evaluationRequested
         ? new Set(judgmentReadToolNames(tools.map((tool) => tool.function.name)))
         : undefined;
     const roundTools = judgmentReads?.size

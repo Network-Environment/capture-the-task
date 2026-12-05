@@ -45,6 +45,12 @@ export interface IntentFixture {
   /** Every capture/act intent is explicit. */
   expectedExplicit?: boolean;
   expectContinuesPending?: boolean;
+  /**
+   * Whether a read intent is an explicit evaluation of a plan or idea
+   * (what do you think of, is this sound, pressure-test). The agent forces
+   * judgment reads on that flag, so it is scored like any other decision.
+   */
+  expectedEvaluation?: boolean;
 }
 
 export interface AgentFixture {

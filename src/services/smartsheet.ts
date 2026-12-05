@@ -1,9 +1,8 @@
 /**
  * Smartsheet is the live PMO system of record. This module never copies sheet
  * rows into Cosmos. It only: (1) injects a tiny alias catalog into the pmo
- * prompt, (2) offers isPmoRequest as the keyword fallback when the intent
- * interpreter did not name a domain, (3) proposes a parked update_rows on a
- * high-confidence existing row. Writes always go through approvals.
+ * prompt, (2) proposes a parked update on the closest live row. Writes always
+ * go through approvals. Routing to this system is the intent domain's job.
  */
 import { loadConfig } from "../config";
 import { overlapScore } from "../meetings/match";
@@ -46,18 +45,6 @@ export function catalogPromptBlock(): string {
     "\n\nKnown Smartsheet catalog (closest sheet name is enough; use an id when it matches, otherwise search):\n" +
     lines.join("\n")
   );
-}
-
-const EPHEMERAL_BOARD_RE =
-  /\b(?:taskbrain|ephemeral|eph|internal|local)\s+(?:pmo\s+)?(?:board|card)\b|\b(?:open|create|add to|update|close|list)\s+(?:the\s+|an?\s+)?(?:pmo\s+)?(?:board|card)\b/i;
-const SMARTSHEET_RE =
-  /\b(smartsheet|smartsheet\.com|sheet id|sheet url|sheet permalink|risk register|project tracker|workspace|update the row|add a row)\b/i;
-
-export function isPmoRequest(text: string): boolean {
-  if (EPHEMERAL_BOARD_RE.test(text)) return false;
-  if (SMARTSHEET_RE.test(text)) return true;
-  const lower = text.toLowerCase();
-  return catalogSheets().some((s) => s.alias && lower.includes(s.alias.toLowerCase()));
 }
 
 export interface SheetColumn {

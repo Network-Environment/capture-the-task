@@ -386,7 +386,8 @@
     "input": "What do you think of moving the warranty review to Friday?",
     "expectedDisposition": "proceed",
     "expectedKinds": ["read"],
-    "mustClarify": false
+    "mustClarify": false,
+    "expectedEvaluation": true
   },
   {
     "name": "judgment: bare should-we is conversation",
@@ -394,6 +395,7 @@
     "expectedDisposition": "proceed",
     "expectedKinds": ["respond"],
     "mustClarify": false,
+    "expectedEvaluation": false,
     "acceptableOutcomes": [
       { "disposition": "proceed", "kinds": ["respond"], "clarify": false },
       { "disposition": "proceed", "kinds": ["read"], "clarify": false }

@@ -46,6 +46,8 @@ export interface InterpretedIntent {
   explicit: boolean;
   /** Set on read and act intents. Absent means the interpreter did not say. */
   domain?: IntentDomain;
+  /** On read intents: the user explicitly asked for an evaluation of a plan or idea. */
+  evaluation?: boolean;
   captureKind?: CaptureKind;
   title?: string;
   detail?: string;
@@ -198,6 +200,7 @@ export function validateIntentPlan(raw: unknown): IntentPlan | undefined {
       confidence: normalizeConfidence(i.confidence),
       explicit: i.explicit === true,
       ...(domain && (kind === "read" || kind === "act") ? { domain } : {}),
+      ...(kind === "read" && i.evaluation === true ? { evaluation: true } : {}),
       captureKind,
       title: typeof i.title === "string" ? i.title.trim() : undefined,
       detail: typeof i.detail === "string" ? i.detail : undefined,

@@ -10,7 +10,6 @@
 import { createHash } from "node:crypto";
 import type { Channel } from "../channels/types";
 import type { IntentPlan } from "./intent";
-import type { OpenIdea } from "./ideaCapture";
 import { cosmosContainer } from "./cosmos";
 
 function sessions() {
@@ -73,8 +72,6 @@ export interface SessionDoc {
   threadSummary?: string;
   /** Durable ids needed to resolve follow-ups even after their turn is folded. */
   activeReferences?: string[];
-  /** Idea this private thread is still building. Not an undo target. */
-  openIdea?: OpenIdea;
   /** Set on the long-lived thread-activity marker, not on the turn window. */
   lastActivityAt?: string;
   ttl: number;
@@ -235,12 +232,11 @@ function storedDoc(
   conversationId: string | undefined,
   current: SessionDoc | undefined,
   patch: Partial<
-    Pick<SessionDoc, "turns" | "pendingClarification" | "lastCapture" | "threadSummary" | "openIdea">
+    Pick<SessionDoc, "turns" | "pendingClarification" | "lastCapture" | "threadSummary">
   > & {
     activeReferences?: string[];
     clearPending?: boolean;
     clearCapture?: boolean;
-    clearOpenIdea?: boolean;
   }
 ): SessionDoc {
   return withSessionTtl({
@@ -262,11 +258,6 @@ function storedDoc(
       patch.threadSummary !== undefined ? patch.threadSummary : current?.threadSummary,
     activeReferences:
       patch.activeReferences !== undefined ? patch.activeReferences : current?.activeReferences,
-    openIdea: patch.clearOpenIdea
-      ? undefined
-      : patch.openIdea !== undefined
-        ? patch.openIdea
-        : current?.openIdea,
   });
 }
 
@@ -464,26 +455,6 @@ export async function setPendingClarification(
     );
   await write(conversationId);
   if (conversationId !== OPEN_QUESTION_SCOPE) await write(OPEN_QUESTION_SCOPE);
-}
-
-export async function getOpenIdea(
-  userId: string,
-  conversationId?: string
-): Promise<OpenIdea | undefined> {
-  return (await readSession(userId, conversationId))?.openIdea;
-}
-
-export async function setOpenIdea(
-  userId: string,
-  conversationId: string | undefined,
-  openIdea?: OpenIdea
-): Promise<void> {
-  await replaceSession(userId, conversationId, (current) =>
-    storedDoc(userId, conversationId, current, {
-      openIdea,
-      clearOpenIdea: openIdea === undefined,
-    })
-  );
 }
 
 /** Outlives the 24-hour turn window so a later message can tell expiry from a first chat. */

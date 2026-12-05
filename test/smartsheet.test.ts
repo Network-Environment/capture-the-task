@@ -7,7 +7,6 @@ import {
   columnWriteValue,
   formatWriteApproval,
   inferCellUpdates,
-  isPmoRequest,
   looseSearchQuery,
   parseSearchHits,
   parseSheetForRows,
@@ -16,17 +15,6 @@ import {
   approvalMessage,
   type SheetColumn,
 } from "../src/services/smartsheet";
-
-test("PMO keyword fallback recognises Smartsheet wording, not greetings or boards", () => {
-  assert.equal(isPmoRequest("hey"), false);
-  assert.equal(isPmoRequest("remind me what I captured about vendor delay"), false);
-  assert.equal(isPmoRequest("what's open on the risk register?"), true);
-  assert.equal(isPmoRequest("update the Smartsheet row for vendor delay"), true);
-  assert.equal(isPmoRequest("create an ephemeral Admin board"), false);
-  assert.equal(isPmoRequest("on the HR-Talent Acquisition card add these roles"), false);
-  assert.equal(isPmoRequest("add this item to the TaskBrain PMO board"), false);
-  assert.equal(isPmoRequest("sheet id 782519954788228"), true);
-});
 
 test("search JSON parses sheet and row ids", () => {
   const hits = parseSearchHits(
