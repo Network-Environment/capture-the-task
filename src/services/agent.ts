@@ -141,10 +141,15 @@ Missing context and authorization:
   only come from an explicit approve command in the current message.
 - List only material assumptions that could change the result; otherwise assumptions [].
   Resolving a relative date from today is not a material assumption.
-- Any mutation with confidence below 0.72, missing target/required detail, conflicting
-  intents, or a material assumption must clarify before acting. Clear reversible personal
-  captures may proceed; shared, destructive, scheduled, costly, broad, or inferred
-  changes are policy-gated later.
+- Any mutation with confidence below 0.72 or conflicting intents must clarify before
+  acting. A detail the tools can find (the contact named, the file, the event, the
+  matching item) is not a clarification: proceed, and the downstream agent searches and
+  asks one question only if the search leaves a real choice or a required value only the
+  user knows (a message body, a deadline never given). Clear reversible personal captures
+  may proceed; shared, destructive, scheduled, costly, broad, or inferred changes are
+  policy-gated later.
+- A read of a named document, sheet, calendar, or mailbox proceeds even when several
+  could match; the read tools show the candidates and the agent chooses or asks.
 - Never invent dates, targets, IDs, owners, or scope. Today is {{TODAY}}.`;
 
 const INTENT_EXAMPLES = `
@@ -171,6 +176,13 @@ Examples:
 - "If we cancelled the weekly digest, what would stop?" => read (assistant), explicit true.
 - "Mark commissioning done and push the date to Friday" => act (smartsheet), explicit true.
 - "Have Val update the risk register" => act (team), explicit true.
+- "Pull up the Q2 vendor contract and tell me the renewal date" => one read intent
+  (assistant), explicit true, proceed. Which contract is a search, not a question.
+- "Change the launch plan doc so the date reads March 3" => one act intent (assistant),
+  explicit true, proceed. The document is found by search; the agent asks only if
+  several documents are plausible.
+- "Show me the last message I sent to the facilities team" => one read intent
+  (assistant), explicit true, proceed.
 - Pending question offering "a normal kanban", then "kanban" => proceed/understood, one
   act intent whose standalone keeps the original request; continuesPending true;
   missing []; no clarification.
