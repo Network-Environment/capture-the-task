@@ -9,7 +9,9 @@
 import { interpretIntent } from "../src/services/agent";
 import { interpretationInput, markPendingAnswer, planNeedsClarification } from "../src/services/intent";
 import type { SessionTurn } from "../src/services/session";
-import { loadIntentFixtures, parseTierArg, type IntentFixture } from "../src/evals/fixtures";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { loadIntentFixtures, parseTierArg, validateIntentFixtures, type IntentFixture } from "../src/evals/fixtures";
 
 function recentTurns(fixture: IntentFixture): SessionTurn[] {
   const base = Date.now() - 60_000 * ((fixture.recent?.length ?? 0) + 1);
@@ -100,10 +102,20 @@ function percentile(sorted: number[], p: number): number {
 }
 
 async function main(): Promise<void> {
-  const { tiers, filter } = parseTierArg(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  // --file runs a held-out set outside the tiers (never used for tuning).
+  const fileAt = argv.indexOf("--file");
+  const sets: { label: string; fixtures: IntentFixture[] }[] = [];
+  if (fileAt >= 0) {
+    const path = resolve(process.cwd(), argv[fileAt + 1]);
+    const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    sets.push({ label: "heldout", fixtures: validateIntentFixtures(raw, path) });
+  }
+  const { tiers, filter } = parseTierArg(fileAt >= 0 ? argv.filter((_, i) => i !== fileAt && i !== fileAt + 1) : argv);
+  if (fileAt < 0) for (const tier of tiers) sets.push({ label: `tier ${tier}`, fixtures: loadIntentFixtures(tier) });
   let failed = 0;
-  for (const tier of tiers) {
-    let fixtures = loadIntentFixtures(tier);
+  for (const set of sets) {
+    let fixtures = set.fixtures;
     if (filter) {
       fixtures = fixtures.filter((fixture) => fixture.name.toLowerCase().includes(filter.toLowerCase()));
     }
@@ -113,14 +125,14 @@ async function main(): Promise<void> {
       const { ok, notes, ms } = await runFixture(fixture);
       if (ok) passed++;
       latencies.push(ms);
-      console.log(`${ok ? "PASS" : "FAIL"} [tier ${tier}] ${fixture.name} (${Math.round(ms)}ms)`);
+      console.log(`${ok ? "PASS" : "FAIL"} [${set.label}] ${fixture.name} (${Math.round(ms)}ms)`);
       for (const note of notes) console.log(`  ${note}`);
     }
     const sorted = [...latencies].sort((a, b) => a - b);
     console.log(
       `latency p50=${Math.round(percentile(sorted, 50))}ms p95=${Math.round(percentile(sorted, 95))}ms`
     );
-    console.log(`tier ${tier}: ${passed}/${fixtures.length} intent evaluations passed`);
+    console.log(`${set.label}: ${passed}/${fixtures.length} intent evaluations passed`);
     failed += fixtures.length - passed;
   }
   process.exit(failed === 0 ? 0 : 1);
