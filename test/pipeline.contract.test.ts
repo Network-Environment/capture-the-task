@@ -13,10 +13,7 @@ import { resetCapabilityGapNotes } from "../src/services/capabilityGap";
 import { dispatch } from "../src/tools/registry";
 
 process.env.MEMORY_FACTS_ENABLED = "false";
-process.env.INTENT_GATEWAY_ENABLED = "true";
-process.env.INTENT_SHADOW_MODE = "false";
 process.env.CLARIFICATION_ENFORCEMENT_ENABLED = "true";
-process.env.LEGACY_TRIAGE_WRITES_ENABLED = "false";
 process.env.UNIFIED_ACTION_POLICY_ENABLED = "true";
 
 function memoryCosmos(): (name: string) => Container {

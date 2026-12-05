@@ -71,12 +71,6 @@ param followthroughMailFrom string = ''
 @description('Shared mailbox the signed-in user can search from any channel')
 param sharedMailbox string = 'jjrmac@netenv.com'
 
-@description('Use the structured conversational intent gateway for inbound channels')
-param intentGatewayEnabled bool = true
-
-@description('Evaluate the intent gateway without enforcing it')
-param intentShadowMode bool = false
-
 @description('Ask a focused question before uncertain mutations')
 param clarificationEnforcementEnabled bool = true
 
@@ -88,9 +82,6 @@ param intentConfidenceThreshold string = '0.72'
 
 @description('Reject probes, noise, unsafe requests, and context-free fragments before persistence')
 param inboundQualityGateEnabled bool = true
-
-@description('Allow the pre-intent triage path to persist notes. Off in production; rollback only.')
-param legacyTriageWritesEnabled bool = false
 
 @description('Discover Plaud recordings with the configured OAuth tokens')
 param plaudIngestEnabled bool = false
@@ -753,13 +744,10 @@ var runtimeAppSettings = [
   { name: 'EXECUTION_GRAPH_WRITES_ENABLED', value: string(executionGraphWritesEnabled) }
   { name: 'MEMORY_FACTS_ENABLED', value: string(memoryFactsEnabled) }
   { name: 'GRAPH_WORKSPACE_ID', value: graphWorkspaceId }
-  { name: 'INTENT_GATEWAY_ENABLED', value: string(intentGatewayEnabled) }
-  { name: 'INTENT_SHADOW_MODE', value: string(intentShadowMode) }
   { name: 'CLARIFICATION_ENFORCEMENT_ENABLED', value: string(clarificationEnforcementEnabled) }
   { name: 'UNIFIED_ACTION_POLICY_ENABLED', value: string(unifiedActionPolicyEnabled) }
   { name: 'INTENT_CONFIDENCE_THRESHOLD', value: intentConfidenceThreshold }
   { name: 'INBOUND_QUALITY_GATE_ENABLED', value: string(inboundQualityGateEnabled) }
-  { name: 'LEGACY_TRIAGE_WRITES_ENABLED', value: string(legacyTriageWritesEnabled) }
   { name: 'SPECTRUM_PROJECT_ID', value: spectrumProjectId }
   { name: 'SPECTRUM_PROJECT_SECRET', value: spectrumProjectSecret }
   { name: 'ADMIN_APP_ID', value: adminAppId }

@@ -81,8 +81,6 @@ jobs:
           SPECTRUM_PROJECT_SECRET: ${{ secrets.SPECTRUM_PROJECT_SECRET }}
           WEB_SEARCH_API_KEY: ${{ secrets.WEB_SEARCH_API_KEY }}
           EXECUTION_GRAPH_WRITES_ENABLED: ${{ vars.EXECUTION_GRAPH_WRITES_ENABLED || 'false' }}
-          INTENT_GATEWAY_ENABLED: ${{ vars.INTENT_GATEWAY_ENABLED || 'true' }}
-          INTENT_SHADOW_MODE: ${{ vars.INTENT_SHADOW_MODE || 'false' }}
           CLARIFICATION_ENFORCEMENT_ENABLED: ${{ vars.CLARIFICATION_ENFORCEMENT_ENABLED || 'true' }}
           UNIFIED_ACTION_POLICY_ENABLED: ${{ vars.UNIFIED_ACTION_POLICY_ENABLED || 'true' }}
           INBOUND_QUALITY_GATE_ENABLED: ${{ vars.INBOUND_QUALITY_GATE_ENABLED || 'true' }}
@@ -123,8 +121,6 @@ jobs:
                spectrumProjectSecret="$SPECTRUM_PROJECT_SECRET" \
                webSearchApiKey="$WEB_SEARCH_API_KEY" \
                executionGraphWritesEnabled="$EXECUTION_GRAPH_WRITES_ENABLED" \
-               intentGatewayEnabled="$INTENT_GATEWAY_ENABLED" \
-               intentShadowMode="$INTENT_SHADOW_MODE" \
                clarificationEnforcementEnabled="$CLARIFICATION_ENFORCEMENT_ENABLED" \
                unifiedActionPolicyEnabled="$UNIFIED_ACTION_POLICY_ENABLED" \
                inboundQualityGateEnabled="$INBOUND_QUALITY_GATE_ENABLED" \

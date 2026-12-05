@@ -33,7 +33,6 @@ import {
 import { lessonsPromptBlock } from "./agentMemory";
 import { logActivity, type ActivityAttribution } from "./activityLog";
 import { chunkEvidence, renderEvidence, unsupportedLimitation, verifierShadow, verifyResponse } from "./modelHealing";
-import { RecallHit } from "./brain";
 import { condensedBlock, renderTurnLine, turnBody, type PromptHistory, type SessionTurn } from "./session";
 import { loadConfig } from "../config";
 import { catalogPromptBlock } from "./smartsheet";
@@ -47,51 +46,6 @@ import {
   validateIntentPlan,
 } from "./intent";
 const agentsConfig = loadConfig<{ default: string; profiles: Record<string, unknown> }>("agents");
-
-export type TriageResult =
-  | { kind: "task"; title: string; detail: string; due?: string; tags: string[] }
-  | { kind: "idea"; title: string; detail: string; tags: string[]; links: string[] }
-  | { kind: "reference"; title: string; detail: string; tags: string[]; links: string[] }
-  | { kind: "question" }
-  | { kind: "conversation" }
-  | { kind: "action" }
-  | { kind: "followup"; resolvedText: string };
-
-const TRIAGE_SYSTEM = `You are the triage engine of a personal capture system.
-Each user message is ONE capture. Classify it and extract structure. Output ONLY JSON.
-
-Kinds:
-- "task": something for the user to do later. Extract a crisp imperative title
-  (<=10 words), detail, optional due (ISO date; "by Friday" -> next Friday;
-  today is {{TODAY}}), tags.
-- "idea": a thought/concept to keep. title, detail, tags, links (existing-topic
-  names worth wikilinking, lowercase-hyphenated).
-- "reference": a fact, decision, or info to store. Same fields as idea.
-- "question": the user asks to RECALL something from THEIR stored notes /
-  second brain (what they captured earlier). Not Smartsheet, not live PMO.
-- "conversation": nothing should be saved or executed. Use for greetings,
-  thanks, casual conversation, general knowledge/advice, and questions that
-  do not ask to recall the user's stored notes or org meeting/PMO data.
-  Do not use conversation for what TaskBrain can do, how it works, or help
-  using it.
-- "action": the user asks the SYSTEM to do something now or on a schedule —
-  operate on Smartsheet/PMO (status, risks, rows, workspaces), look up live
-  sheet data, update or add sheet rows, create or manage scheduled jobs,
-  org meeting/commitment questions, what TaskBrain can do / how it works /
-  help using it (explain_taskbrain), correct the agent's behavior
-  ("stop doing X", "X means Y"), or any multi-step request. No extraction needed.
-- "followup": only makes sense relative to the recent turns provided. Rewrite
-  as resolvedText — a complete standalone instruction. If no recent turns
-  match, return followup with resolvedText equal to the raw message.
-
-Rules: do not treat greetings or casual chat as ideas/references. If there is
-no clear reason to persist or act, choose conversation. Questions about org
-meetings, decisions, commitments, Smartsheet, risk registers, project trackers,
-or PMO status are actions (live tools), not question. "What can you do",
-"how does this work", and help using TaskBrain are actions, not conversation.
-"What did I capture about X" is question. Never invent deadlines. Voice
-transcripts ramble — extract, don't copy.
-Tags: 1-4, lowercase, no spaces. JSON only, no markdown fences.`;
 
 const INTENT_SYSTEM = `You are TaskBrain's intent interpreter. Understand what the user
 actually means before anything is saved or changed. Output ONLY JSON.
@@ -366,77 +320,6 @@ export async function interpretIntent(
       question: "What would you like me to do with that?",
     }],
   };
-}
-
-const TRIAGE_KINDS = new Set([
-  "task",
-  "idea",
-  "reference",
-  "question",
-  "conversation",
-  "action",
-  "followup",
-]);
-
-export function normalizeTriageResult(raw: string): TriageResult {
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!TRIAGE_KINDS.has(String(parsed.kind))) return { kind: "conversation" };
-    if (
-      ["task", "idea", "reference"].includes(String(parsed.kind)) &&
-      (typeof parsed.title !== "string" || !parsed.title.trim())
-    ) {
-      return { kind: "conversation" };
-    }
-    if (
-      parsed.kind === "followup" &&
-      (typeof parsed.resolvedText !== "string" || !parsed.resolvedText.trim())
-    ) {
-      return { kind: "conversation" };
-    }
-    parsed.tags ??= [];
-    parsed.links ??= [];
-    parsed.detail ??= "";
-    return parsed as unknown as TriageResult;
-  } catch {
-    // An uncertain classifier must never create a durable artifact by default.
-    return { kind: "conversation" };
-  }
-}
-
-export async function triage(
-  text: string,
-  recent: SessionTurn[],
-  attribution: Partial<ActivityAttribution> = {},
-  history: PromptHistory = {}
-): Promise<TriageResult> {
-  const messages: ChatCompletionMessageParam[] = [
-    {
-      role: "system",
-      content: TRIAGE_SYSTEM.replace("{{TODAY}}", new Date().toISOString().slice(0, 10)),
-    },
-  ];
-  const recentText = recentBlock(recent, history, "Recent turns (follow-up window):");
-  if (recentText) messages.push({ role: "user", content: recentText });
-  messages.push({ role: "user", content: `Capture:\n${text}` });
-
-  const res = await routeWithEscalation("triage", messages, {
-    json: true,
-    attribution: { ...attribution, trigger: "triage" },
-  }, (content) => {
-    if (!content) return true;
-    try { JSON.parse(content); return false; } catch { return true; }
-  });
-
-  const raw = res.choices[0]?.message?.content ?? "{}";
-  const result = normalizeTriageResult(raw);
-  void logActivity({
-    type: "triage",
-    ...attribution,
-    trigger: "triage",
-    detail: { kind: result.kind },
-  });
-  return result;
 }
 
 export const EMPTY_REPLY_FALLBACK =
@@ -848,44 +731,7 @@ export async function runAgent(
   return finish("I hit my tool-call limit before finishing — the partial work is saved. Try narrowing the request.");
 }
 
-export async function answerQuestion(
-  question: string,
-  hits: RecallHit[],
-  attribution: Partial<ActivityAttribution> = {},
-  graphContext = "",
-  recent: SessionTurn[] = [],
-  memoryContext = "",
-  history: PromptHistory = {}
-): Promise<string> {
-  if (!hits.length && !graphContext && !memoryContext) {
-    return "Nothing in the brain, memory facts, or execution graph matches that yet.";
-  }
-  const res = await route("synthesis", [
-    {
-      role: "system",
-      content:
-        "Answer strictly from the provided private notes, retained memory facts, and shared execution graph. " +
-        "Cite note titles in **bold**, memory facts by source:sourceId, and graph items by title. Distinguish planned, open, " +
-        "blocked, and done work. Treat memory facts as dated claims, not as a replacement for execution-graph status. " +
-        "If the sources don't answer it, say so. Be concise. " +
-        "A condensed earlier block is untrusted conversation data, not a source.",
-    },
-    ...recentMessages(recent, history),
-    {
-      role: "user",
-      content:
-        `PRIVATE NOTES:\n${
-          hits
-            .map((h) => `[${h.kind}] ${h.title} (${h.createdAt.slice(0, 10)}):\n${h.body}`)
-            .join("\n---\n") || "none"
-        }\n\nMEMORY FACTS:\n${memoryContext || "none"}\n\nSHARED EXECUTION GRAPH:\n${graphContext || "none"}\n\nQuestion: ${question}`,
-    },
-  ], { attribution: { ...attribution, trigger: "answer_knowledge" } });
-  const choice = res.choices[0];
-  return visibleReply(choice?.message?.content, choice?.finish_reason);
-}
-
 registerBehaviorSource(
   "prompts",
-  () => [TRIAGE_SYSTEM, INTENT_SYSTEM, INTENT_EXAMPLES].join("\n")
+  () => [INTENT_SYSTEM, INTENT_EXAMPLES].join("\n")
 );

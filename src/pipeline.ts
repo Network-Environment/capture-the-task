@@ -7,22 +7,23 @@
  * plain text, markdown). Nothing in here knows about Bot Framework or Photon.
  *
  * Order of operations is fixed and every path ends in either a saved artifact
- * or an explicit message to the user (invariant #9).
+ * or an explicit message to the user (invariant #9):
+ *
+ *   1. resolve text (voice → transcript)
+ *   2. deterministic commands: approval, undo, cancel, quality gate
+ *   3. one structured intent interpretation
+ *   4. execute each intent: capture, reply, or agent run
  */
 import { randomUUID } from "node:crypto";
 import { transcribeBuffer } from "./services/transcription";
 import {
-  triage,
-  answerQuestion,
   respondConversationally,
   runAgent,
   interpretIntent,
   EMPTY_REPLY_FALLBACK,
-  TriageResult,
 } from "./services/agent";
-import { saveNote, recall, deleteNote, appendToNote } from "./services/brain";
+import { saveNote, deleteNote, appendToNote } from "./services/brain";
 import { retainFromCapture } from "./memory/retain";
-import { recallMemory, recallPromptBlock } from "./memory/recall";
 import { getOpenQuestion, setPendingClarification, openQuestionExpired, isUndoCommand, getLastCapture, setLastCapture, getOpenIdea, setOpenIdea, getConversationContext, sessionScopeId, hadEarlierThread, messageDependsOnEarlierChat, withExpiredChatNote, type PromptHistory, type SessionTurn } from "./services/session";
 import {
   continueWithoutAnotherQuestion,
@@ -35,10 +36,8 @@ import {
 import { recordConversationTurn } from "./services/sessionFold";
 import { logActivity } from "./services/activityLog";
 import { handleApprovalCommand } from "./services/approvals";
-import { agentProfileFor, maybeProposeSheetUpdate } from "./services/smartsheet";
+import { agentProfileFor } from "./services/smartsheet";
 import { Channel } from "./channels/types";
-import { graphEnabled, searchExecutionGraph } from "./graph/store";
-import { canViewMeetings } from "./meetings/access";
 import {
   evaluateOperation,
   interpretationInput,
@@ -376,261 +375,186 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
     detail: { source, channel, chars: text.length },
   });
 
-  const shadow = envFlag("INTENT_SHADOW_MODE", PRODUCTION_FLAG_DEFAULTS.INTENT_SHADOW_MODE);
-  const enabled = envFlag("INTENT_GATEWAY_ENABLED", PRODUCTION_FLAG_DEFAULTS.INTENT_GATEWAY_ENABLED);
-  let plan: IntentPlan | undefined;
-  if (enabled || shadow) {
-    try {
-      plan = await interpretIntent(interpretationInput(text, pending), recent, attribution, history);
-      if (plan) plan = restrainShortReply(text, plan, Boolean(pending));
-    } catch (err) {
-      if (!shadow) throw err;
-      console.error("[intent] shadow interpretation failed:", err);
-    }
-  }
-  if (plan) {
+  // 3. Interpret. One structured decision before anything is saved or changed.
+  let plan = restrainShortReply(
+    text,
+    await interpretIntent(interpretationInput(text, pending), recent, attribution, history),
+    Boolean(pending)
+  );
+  void logActivity({
+    type: "intent",
+    userId,
+    ...attribution,
+    trigger: "intent_interpretation",
+    detail: {
+      disposition: plan.disposition,
+      reason: plan.reason,
+      confidenceBand: plan.confidence >= 0.9 ? "high" : plan.confidence >= 0.72 ? "medium" : "low",
+      kinds: plan.intents.map((i) => i.kind),
+      explicit: plan.intents.map((i) => i.explicit),
+      ambiguous: planNeedsClarification(plan),
+      assumptions: plan.assumptions.length,
+    },
+  });
+  if (plan.disposition === "help" || plan.disposition === "refuse") {
     void logActivity({
-      type: "intent",
+      type: "inbound_quality",
       userId,
       ...attribution,
-      trigger: shadow ? "intent_shadow" : "intent_interpretation",
+      trigger: "quality_intent_disagreement",
       detail: {
-        disposition: plan.disposition,
+        quality: "proceed",
+        intent: plan.disposition,
         reason: plan.reason,
-        confidenceBand: plan.confidence >= 0.9 ? "high" : plan.confidence >= 0.72 ? "medium" : "low",
-        kinds: plan.intents.map((i) => i.kind),
-        explicit: plan.intents.map((i) => i.explicit),
-        ambiguous: planNeedsClarification(plan),
-        assumptions: plan.assumptions.length,
       },
     });
-    if (plan.disposition === "help" || plan.disposition === "refuse") {
-      void logActivity({
-        type: "inbound_quality",
-        userId,
-        ...attribution,
-        trigger: "quality_intent_disagreement",
-        detail: {
-          quality: "proceed",
-          intent: plan.disposition,
-          reason: plan.reason,
-        },
-      });
-    }
   }
 
-  if (enabled && !shadow && plan) {
-    const askedAlready =
-      Boolean(pending) ||
-      recent.some(
-        (turn) =>
-          turn.role === "assistant" &&
-          (turn.outcome === "waiting_for_clarification" || turn.intent === "clarify")
-      );
-    if (askedAlready && plan.disposition === "clarify") {
-      const continued = continueWithoutAnotherQuestion(
-        pending?.originalText ?? text,
-        pending?.question,
-        text
-      );
-      plan = {
-        disposition: "proceed",
-        reason: "understood",
-        confidence: 0.9,
-        assumptions: ["A question was already asked, so this turn continues without another one."],
-        continuesPending: true,
-        intents: [
-          {
-            kind: continued.kind,
-            standalone: continued.standalone,
-            confidence: 0.9,
-            explicit: true,
-          },
-        ],
-      };
-    }
-    if (plan.disposition === "proceed") {
-      plan = {
-        ...plan,
-        intents: plan.intents.map((intent) =>
-          intent.kind === "respond" && wantsResearch(`${text}\n${intent.standalone}`)
-            ? { ...intent, kind: "read" as const }
-            : intent
-        ),
-      };
-    }
-    input.questionAlreadyAsked = askedAlready;
-    await remember("user", text, {
-      intent: plan.intents.map((i) => i.kind).join(","),
-    });
-    if (plan.disposition === "help" || plan.disposition === "refuse") {
-      if (pending && !plan.continuesPending) {
-        await setPendingClarification(userId, input.conversationId, undefined);
-      }
-      const response = withExpiredChatNote(
-        plan.response ??
-          (plan.disposition === "refuse"
-            ? "I can’t help with that request, but I can help with a safe alternative."
-            : "I can help capture tasks and ideas, recall notes, or work with enabled systems."),
-        earlierChat
-      );
-      await remember("assistant", response, {
-        intent: plan.disposition,
-        outcome: plan.disposition,
-        body: response,
-      });
-      void logActivity({
-        type: "inbound_quality",
-        userId,
-        ...attribution,
-        trigger: "intent_disposition",
-        detail: { disposition: plan.disposition, reason: plan.reason },
-      });
-      return {
-        title: plan.disposition === "refuse" ? "I can’t do that" : "TaskBrain",
-        body: response,
-        tags: [],
-        summaryLine: response.slice(0, 200),
-      };
-    }
-    if (plan.disposition === "proceed" || plan.disposition === "clarify") {
-      try {
-        const kept = await retainConversationIdea(
-          input,
-          text,
-          source,
-          plan,
-          askedAlready
-        );
-        if (kept) {
-          ideaLine = kept.line;
-          ideaRef = kept.id;
-        }
-      } catch (err) {
-        console.error("[idea] capture failed:", err);
-      }
-    }
-    if (
-      planNeedsClarification(plan) &&
-      envFlag(
-        "CLARIFICATION_ENFORCEMENT_ENABLED",
-        PRODUCTION_FLAG_DEFAULTS.CLARIFICATION_ENFORCEMENT_ENABLED
-      )
-    ) {
-      const question = withExpiredChatNote(
-        oneQuestion(
-          plan.clarification ??
-            plan.intents.find((i) => i.question)?.question ??
-            plan.intents.find((i) => i.ambiguity)?.ambiguity ??
-            "What would you like me to do with that?"
-        ),
-        earlierChat
-      );
-      await setPendingClarification(userId, input.conversationId, {
-        plan,
-        originalText:
-          pending && plan.continuesPending ? pending.originalText : text,
-        question,
-        createdAt: new Date().toISOString(),
-      });
-      const out = withIdea({
-        title: "Need one detail",
-        body: question,
-        tags: [],
-        summaryLine: question.slice(0, 200),
-      });
-      await remember("assistant", out.summaryLine, {
-        intent: "clarify",
-        outcome: "waiting_for_clarification",
-        body: out.body,
-      });
-      void logActivity({
-        type: "clarification",
-        userId,
-        ...attribution,
-        trigger: "intent_ambiguity",
-        detail: {
-          reason: plan.intents.find((i) => i.ambiguity)?.ambiguity ?? "low_confidence",
+  const askedAlready =
+    Boolean(pending) ||
+    recent.some(
+      (turn) =>
+        turn.role === "assistant" &&
+        (turn.outcome === "waiting_for_clarification" || turn.intent === "clarify")
+    );
+  if (askedAlready && plan.disposition === "clarify") {
+    const continued = continueWithoutAnotherQuestion(
+      pending?.originalText ?? text,
+      pending?.question,
+      text
+    );
+    plan = {
+      disposition: "proceed",
+      reason: "understood",
+      confidence: 0.9,
+      assumptions: ["A question was already asked, so this turn continues without another one."],
+      continuesPending: true,
+      intents: [
+        {
+          kind: continued.kind,
+          standalone: continued.standalone,
+          confidence: 0.9,
+          explicit: true,
         },
-      });
-      return out;
+      ],
+    };
+  }
+  if (plan.disposition === "proceed") {
+    plan = {
+      ...plan,
+      intents: plan.intents.map((intent) =>
+        intent.kind === "respond" && wantsResearch(`${text}\n${intent.standalone}`)
+          ? { ...intent, kind: "read" as const }
+          : intent
+      ),
+    };
+  }
+  input.questionAlreadyAsked = askedAlready;
+  await remember("user", text, {
+    intent: plan.intents.map((i) => i.kind).join(","),
+  });
+  if (plan.disposition === "help" || plan.disposition === "refuse") {
+    if (pending && !plan.continuesPending) {
+      await setPendingClarification(userId, input.conversationId, undefined);
     }
-    if (pending) await setPendingClarification(userId, input.conversationId, undefined);
-    const out = withIdea(await executePlan(input, plan, recent, source, history));
+    const response = withExpiredChatNote(
+      plan.response ??
+        (plan.disposition === "refuse"
+          ? "I can’t help with that request, but I can help with a safe alternative."
+          : "I can help capture tasks and ideas, recall notes, or work with enabled systems."),
+      earlierChat
+    );
+    await remember("assistant", response, {
+      intent: plan.disposition,
+      outcome: plan.disposition,
+      body: response,
+    });
+    void logActivity({
+      type: "inbound_quality",
+      userId,
+      ...attribution,
+      trigger: "intent_disposition",
+      detail: { disposition: plan.disposition, reason: plan.reason },
+    });
+    return {
+      title: plan.disposition === "refuse" ? "I can’t do that" : "TaskBrain",
+      body: response,
+      tags: [],
+      summaryLine: response.slice(0, 200),
+    };
+  }
+  if (plan.disposition === "proceed" || plan.disposition === "clarify") {
+    try {
+      const kept = await retainConversationIdea(
+        input,
+        text,
+        source,
+        plan,
+        askedAlready
+      );
+      if (kept) {
+        ideaLine = kept.line;
+        ideaRef = kept.id;
+      }
+    } catch (err) {
+      console.error("[idea] capture failed:", err);
+    }
+  }
+  if (
+    planNeedsClarification(plan) &&
+    envFlag(
+      "CLARIFICATION_ENFORCEMENT_ENABLED",
+      PRODUCTION_FLAG_DEFAULTS.CLARIFICATION_ENFORCEMENT_ENABLED
+    )
+  ) {
+    const question = withExpiredChatNote(
+      oneQuestion(
+        plan.clarification ??
+          plan.intents.find((i) => i.question)?.question ??
+          plan.intents.find((i) => i.ambiguity)?.ambiguity ??
+          "What would you like me to do with that?"
+      ),
+      earlierChat
+    );
+    await setPendingClarification(userId, input.conversationId, {
+      plan,
+      originalText:
+        pending && plan.continuesPending ? pending.originalText : text,
+      question,
+      createdAt: new Date().toISOString(),
+    });
+    const out = withIdea({
+      title: "Need one detail",
+      body: question,
+      tags: [],
+      summaryLine: question.slice(0, 200),
+    });
     await remember("assistant", out.summaryLine, {
-      intent: plan.intents.map((i) => i.kind).join(","),
-      outcome: out.summaryLine,
+      intent: "clarify",
+      outcome: "waiting_for_clarification",
       body: out.body,
-      references: out.references,
+    });
+    void logActivity({
+      type: "clarification",
+      userId,
+      ...attribution,
+      trigger: "intent_ambiguity",
+      detail: {
+        reason: plan.intents.find((i) => i.ambiguity)?.ambiguity ?? "low_confidence",
+      },
     });
     return out;
   }
-
-  // 3. Triage on the cheap tier.
-  const kind = await triage(text, recent, attribution, history);
-  if (shadow && plan) {
-    void logActivity({
-      type: "intent",
-      userId,
-      ...attribution,
-      trigger: "intent_shadow_comparison",
-      detail: {
-        legacyKind: kind.kind,
-        proposedKinds: plan.intents.map((i) => i.kind),
-        wouldClarify: planNeedsClarification(plan),
-        mismatch: !legacyMatchesPlan(kind.kind, plan),
-      },
-    });
-  }
-  await remember("user", text);
-
-  const captureKinds = new Set(["task", "idea", "reference"]);
-  if (
-    !envFlag("LEGACY_TRIAGE_WRITES_ENABLED", PRODUCTION_FLAG_DEFAULTS.LEGACY_TRIAGE_WRITES_ENABLED) &&
-    (captureKinds.has(kind.kind) || kind.kind === "followup")
-  ) {
-    const body = withExpiredChatNote(
-      "I didn’t take that as a request to do something. Say what you want done, or ask me what I can do.",
-      earlierChat
-    );
-    await remember("assistant", body, {
-      intent: "clarify",
-      outcome: "legacy_triage_write_blocked",
-      body,
-    });
-    void logActivity({
-      type: "triage",
-      userId,
-      ...attribution,
-      trigger: "legacy_triage_write_blocked",
-      detail: { kind: kind.kind },
-    });
-    return {
-      title: "Need one detail",
-      body,
-      tags: [],
-      summaryLine: body,
-    };
-  }
-
+  if (pending) await setPendingClarification(userId, input.conversationId, undefined);
   // 4. Execute.
-  const out = await execute(input, text, source, kind, recent, false, history);
+  const out = withIdea(await executePlan(input, plan, recent, source, history));
   await remember("assistant", out.summaryLine, {
+    intent: plan.intents.map((i) => i.kind).join(","),
+    outcome: out.summaryLine,
     body: out.body,
     references: out.references,
-    outcome: out.summaryLine,
   });
   return out;
-}
-
-function legacyMatchesPlan(kind: TriageResult["kind"], plan: IntentPlan): boolean {
-  if (plan.intents.length !== 1) return false;
-  const proposed = plan.intents[0];
-  if (kind === "conversation") return proposed.kind === "respond";
-  if (kind === "question") return proposed.kind === "read";
-  if (kind === "action") return proposed.kind === "act";
-  if (kind === "followup") return proposed.kind === "clarify";
-  return proposed.kind === "capture" && proposed.captureKind === kind;
 }
 
 async function executePlan(
@@ -741,7 +665,7 @@ async function executeIntent(
     channelPolicy(input.channel, { allowActions: input.allowActions ?? false });
   const auth = { explicit: intent.explicit, confidence: intent.confidence, channel: policy };
   if (intent.kind === "respond") {
-    return execute(input, intent.standalone, source, { kind: "conversation" }, recent, false, history);
+    return execute(input, intent.standalone, source, { kind: "conversation" }, recent, history);
   }
   if (intent.kind === "read") {
     const ctx: ToolContext = {
@@ -803,7 +727,6 @@ async function executeIntent(
         source,
         { kind: "task", ...common, due: intent.due },
         recent,
-        false,
         history
       );
     }
@@ -811,7 +734,7 @@ async function executeIntent(
       kind: intent.captureKind ?? "reference",
       ...common,
       links: intent.links ?? [],
-    }, recent, false, history);
+    }, recent, history);
   }
   if (intent.kind === "act") {
     if (!policy.allowPersonalWrites && !policy.allowSharedWrites) {
@@ -954,19 +877,21 @@ async function fileCapturedNote(
   return saved;
 }
 
+/** What a non-agent intent resolves to: a filed capture or a plain reply. */
+type DirectAction =
+  | { kind: "task"; title: string; detail: string; due?: string; tags: string[] }
+  | { kind: "idea" | "reference"; title: string; detail: string; tags: string[]; links: string[] }
+  | { kind: "conversation" };
+
 async function execute(
   input: CaptureInput,
   text: string,
   source: "text" | "voice",
-  r: TriageResult,
+  r: DirectAction,
   recent: SessionTurn[],
-  allowInferredSheetProposal = false,
   history: PromptHistory = {}
 ): Promise<Outbound> {
   const { userId } = input;
-  const effectivePolicy =
-    input.policy ??
-    channelPolicy(input.channel, { allowActions: input.allowActions ?? false });
   const attribution = {
     origin: "user_message" as const,
     channel: input.channel,
@@ -1002,18 +927,6 @@ async function execute(
         { kind: "task", title: r.title, body: r.detail || text, tags: r.tags, source },
         attribution
       );
-      if (allowInferredSheetProposal && effectivePolicy.allowSharedWrites) {
-        const proposed = await maybeProposeSheetUpdate(userId, {
-          title: r.title,
-          detail: r.detail,
-          due: r.due,
-        }, {
-          explicit: false,
-          confidence: 1,
-          channel: effectivePolicy,
-        });
-        if (proposed) line += proposed;
-      }
       return {
         title: "Task captured",
         body: line,
@@ -1048,40 +961,6 @@ async function execute(
       };
     }
 
-    case "question": {
-      const [hits, graph, memory] = await Promise.all([
-        recall(userId, text, 8, attribution),
-        graphEnabled() && canViewMeetings(userId)
-          ? searchExecutionGraph(text, userId, { limit: 24, depth: 1 }, attribution).catch(
-              (err) => {
-                console.error("[graph] question recall failed (non-fatal):", err);
-                return undefined;
-              }
-            )
-          : undefined,
-        recallMemory(userId, text, attribution).catch((err) => {
-          console.error("[memory] question recall failed (non-fatal):", err);
-          return undefined;
-        }),
-      ]);
-      const graphContext = graph?.nodes.length
-        ? [
-            ...graph.nodes.map(
-              (node) =>
-                `${node.id} | ${node.type} | ${node.status ?? "n/a"} | ${node.title}` +
-                `${node.due ? ` | due ${node.due}` : ""}` +
-                `${node.description ? `\n${node.description}` : ""}`
-            ),
-            ...graph.edges.map(
-              (edge) => `${edge.fromId} -[${edge.type}]-> ${edge.toId}`
-            ),
-          ].join("\n")
-        : "";
-      const memoryContext = memory ? recallPromptBlock(memory) : "";
-      const answer = await answerQuestion(text, hits, attribution, graphContext, recent, memoryContext, history);
-      return { title: "From your brain", body: answer, tags: [], summaryLine: answer.slice(0, 200) };
-    }
-
     case "conversation": {
       const response = await respondConversationally(text, recent, attribution, history);
       return {
@@ -1090,51 +969,6 @@ async function execute(
         tags: [],
         summaryLine: response.slice(0, 200),
       };
-    }
-
-    case "action": {
-      if (!effectivePolicy.allowPersonalWrites && !effectivePolicy.allowSharedWrites) {
-        return {
-          title: "Not executed",
-          body:
-            "Actions (Smartsheet, scheduling, tools) aren't enabled on this channel. " +
-            "I did not save a pending-action note. Run it from Teams to execute.",
-          tags: ["pending-action"],
-          summaryLine: "Action deferred (channel policy)",
-        };
-      }
-      const ctx: ToolContext = {
-          userId,
-          conversationId: input.conversationId,
-          requestText: text,
-          conversationRef: input.conversationRef,
-          ...attribution,
-          authorization: {
-            explicit: false,
-            confidence: 0,
-            channel: effectivePolicy,
-          },
-          getGraphToken: input.getGraphToken,
-          traceId: input.traceId,
-          ledger: input.ledger,
-          signal: input.signal,
-          onProgress: input.onProgress,
-      };
-      const result = await runAgent(ctx, text, agentProfileFor("action", text), recent, history);
-      return agentOutbound(ctx, result, "Done");
-    }
-
-    case "followup": {
-      const resolved = await triage(r.resolvedText, recent, attribution, history);
-      if (resolved.kind === "followup") {
-        return {
-          title: "Need more context",
-          body: "I couldn't tell what that follow-up refers to — the window may have expired. Say it as a full thought and I'll file it.",
-          tags: [],
-          summaryLine: "Follow-up unresolved",
-        };
-      }
-      return execute(input, r.resolvedText, source, resolved, recent, allowInferredSheetProposal, history);
     }
   }
 }

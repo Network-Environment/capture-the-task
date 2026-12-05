@@ -1,7 +1,7 @@
 import "./setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { channelStyleBlock, normalizeTriageResult } from "../src/services/agent";
+import { channelStyleBlock } from "../src/services/agent";
 import { WORKING_RESPONSE } from "../src/channels/types";
 import { loadConfig } from "../src/config";
 
@@ -17,32 +17,6 @@ test("reply style is channel-specific and offers the email follow-up", () => {
     assert.match(block, /Never invent one/);
   }
   assert.equal(channelStyleBlock(undefined), "");
-});
-
-test("casual conversation is a non-persistent triage kind", () => {
-  assert.deepEqual(
-    normalizeTriageResult('{"kind":"conversation"}'),
-    { kind: "conversation", tags: [], links: [], detail: "" }
-  );
-});
-
-test("invalid triage output fails safe without creating a note", () => {
-  assert.deepEqual(normalizeTriageResult("not json"), { kind: "conversation" });
-  assert.deepEqual(normalizeTriageResult('{"kind":"unknown"}'), { kind: "conversation" });
-  assert.deepEqual(normalizeTriageResult('{"kind":"idea"}'), { kind: "conversation" });
-});
-
-test("capture fields are normalized for valid persistent kinds", () => {
-  assert.deepEqual(
-    normalizeTriageResult('{"kind":"idea","title":"Test","detail":"Keep this"}'),
-    {
-      kind: "idea",
-      title: "Test",
-      detail: "Keep this",
-      tags: [],
-      links: [],
-    }
-  );
 });
 
 test("both adapters hide queue internals behind a natural acknowledgement", () => {

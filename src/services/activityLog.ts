@@ -149,7 +149,6 @@ export interface DayStats {
   intentDecisions?: number;
   clarifications?: number;
   policyApprovals?: number;
-  shadowMismatches?: number;
   duplicates?: number;
   byModel: Record<string, { calls: number; inputTokens: number; outputTokens: number }>;
 }
@@ -198,7 +197,7 @@ export async function dayStats(day = new Date().toISOString().slice(0, 10)): Pro
     captures: 0, toolCalls: 0, jobRuns: 0, errors: 0,
     inputTokens: 0, outputTokens: 0, byModel: {},
     intentDecisions: 0, clarifications: 0, policyApprovals: 0,
-    shadowMismatches: 0, duplicates: 0,
+    duplicates: 0,
   };
   for (const e of resources) {
     const attribution = normalizeAttribution(e);
@@ -209,7 +208,6 @@ export async function dayStats(day = new Date().toISOString().slice(0, 10)): Pro
     if (e.type === "job_run") stats.jobRuns++;
     if (e.type === "intent") {
       stats.intentDecisions = (stats.intentDecisions ?? 0) + 1;
-      if (e.detail?.mismatch === true) stats.shadowMismatches = (stats.shadowMismatches ?? 0) + 1;
       if (e.detail?.wouldClarify === true) stats.clarifications = (stats.clarifications ?? 0) + 1;
     }
     if (e.type === "clarification") stats.clarifications = (stats.clarifications ?? 0) + 1;
@@ -274,7 +272,7 @@ export async function usageBreakdown(
     outputTokens: 0,
     byModel: {},
     intentDecisions: 0, clarifications: 0, policyApprovals: 0,
-    shadowMismatches: 0, duplicates: 0,
+    duplicates: 0,
   };
   const byChannel: Record<string, number> = {};
   const byOrigin: Record<string, number> = {};
@@ -299,7 +297,6 @@ export async function usageBreakdown(
     if (e.type === "job_run") stats.jobRuns++;
     if (e.type === "intent") {
       stats.intentDecisions = (stats.intentDecisions ?? 0) + 1;
-      if (d.mismatch === true) stats.shadowMismatches = (stats.shadowMismatches ?? 0) + 1;
       if (d.wouldClarify === true) stats.clarifications = (stats.clarifications ?? 0) + 1;
     }
     if (e.type === "clarification") stats.clarifications = (stats.clarifications ?? 0) + 1;

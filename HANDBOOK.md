@@ -142,9 +142,8 @@ INTENT  (cheap model tier)  — agent.ts::interpretIntent
         help / refuse / clarify STOP. Else risk policy, then execute.
         An explicit evaluation (what do you think / is this sound / pressure-test)
         is a read on the capture agent. Filing an idea with no evaluation ask
-        stays a quiet capture.
-        Legacy triage() may still classify reads/conversation if the gateway is
-        off; it cannot persist notes unless LEGACY_TRIAGE_WRITES_ENABLED=true.
+        stays a quiet capture. There is no other classifier: the intent plan
+        is the single decision point.
         │
         ├── conversation → natural response; nothing persisted or executed
         ├── task       → Graph → Microsoft To Do (fallback: brain) + note
@@ -541,9 +540,9 @@ for approval. An explicit evaluation — what do you think, is this sound, press
 envelope; the model chooses among the user guide, live calendar, meeting summaries, memory,
 execution graph, org, and PMO tools from their capability descriptions rather
 than from phrase-specific routing. Production enforcement is on:
-`INTENT_SHADOW_MODE=false`, `CLARIFICATION_ENFORCEMENT_ENABLED=true`, and
-`UNIFIED_ACTION_POLICY_ENABLED=true`. `LEGACY_TRIAGE_WRITES_ENABLED` stays
-false so a shadow-mode rollback cannot persist ideas. Set `INBOUND_QUALITY_GATE_ENABLED=false`
+`CLARIFICATION_ENFORCEMENT_ENABLED=true` and `UNIFIED_ACTION_POLICY_ENABLED=true`.
+The pre-intent triage classifier and its shadow/rollback flags were retired;
+the intent interpreter is always the classifier. Set `INBOUND_QUALITY_GATE_ENABLED=false`
 only as a narrow rollback; intent and action policy remain independently
 controlled. Activity stores the disposition and reason code for policy refusals, never the rejected text. Capability gaps are the exception: operators read unmet asks on `/admin/unmet`, which keeps the ask, the limit, and the alternative for about 30 days. Policy refusals stay reason codes and are not listed there.
 
@@ -605,11 +604,9 @@ edit of that name survives the next deploy. For local runs, `.env`
 | `STORAGE_CONNECTION_STRING` / `NOTES_CONTAINER` / `MEETINGS_CONTAINER` | Blob notes + meeting summaries | Bicep + `listKeys()` |
 | `COSMOS_ENDPOINT` / `COSMOS_KEY` / `COSMOS_DB` | Cosmos DB | Bicep + `listKeys()` |
 | `MEETING_VIEWERS` | bootstrap Entra ids allowed to query meetings/commitments | Bicep default Adam+Val; also anyone with org role `Meeting viewer` |
-| `LEGACY_TRIAGE_WRITES_ENABLED` | let pre-intent triage persist notes | Bicep default `false`; rollback only |
 | `EXECUTION_GRAPH_ENABLED` | expose graph projection, recall, API, and admin view | Bicep `true` |
 | `EXECUTION_GRAPH_WRITES_ENABLED` | expose human/agent project-task mutations | GitHub repository variable, default `false` |
 | `GRAPH_WORKSPACE_ID` | shared Cosmos partition / workspace identity | Bicep `org` |
-| `INTENT_GATEWAY_ENABLED` / `INTENT_SHADOW_MODE` | structured interpretation and optional non-enforcing comparison mode | repo variables; defaults `true` / `false` |
 | `CLARIFICATION_ENFORCEMENT_ENABLED` | persist and ask before uncertain mutations | repo variable; default `true` |
 | `UNIFIED_ACTION_POLICY_ENABLED` | risk-policy gate across native and MCP operations | repo variable; default `true` |
 | `INTENT_CONFIDENCE_THRESHOLD` | minimum confidence before mutation | Bicep `0.72` |
