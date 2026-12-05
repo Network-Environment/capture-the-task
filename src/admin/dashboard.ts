@@ -7,6 +7,14 @@
 import { Request, Response } from "restify";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
+  authEnforced,
+  canAdminDashboard,
+  checkDashboardAccess,
+  dashboardPrincipal,
+  type Actor,
+  type DashboardPrincipal,
+} from "./access";
+import {
   dayStats,
   logActivity,
   normalizeAttribution,
@@ -122,56 +130,20 @@ export function queryOf(req: Pick<Request, "getQuery">): URLSearchParams {
   return new URLSearchParams(req.getQuery());
 }
 
-export type DashboardRole = "Admin" | "Reader";
-
-export interface DashboardPrincipal {
-  id: string;
-  name: string;
-  roles: DashboardRole[];
-}
-
-function isDashboardRole(value: string): value is DashboardRole {
-  return value === "Admin" || value === "Reader";
-}
-
-export function dashboardPrincipal(
-  req: Pick<Request, "header">
-): DashboardPrincipal | undefined {
-  const id = req.header("x-ms-client-principal-id");
-  if (!id) return undefined;
-  const name =
-    req.header("x-ms-client-principal-name") ??
-    claim(req, "preferred_username") ??
-    claim(req, "name") ??
-    id;
-  const roles = [
-    ...new Set([...claims(req, "roles"), ...claims(req, "role")].filter(isDashboardRole)),
-  ];
-  return { id, name, roles };
-}
-
-function canReadDashboard(principal: DashboardPrincipal): boolean {
-  return principal.roles.includes("Admin") || principal.roles.includes("Reader");
-}
-
-function canAdminDashboard(principal: DashboardPrincipal): boolean {
-  return principal.roles.includes("Admin");
-}
+export { dashboardPrincipal, type DashboardPrincipal, type DashboardRole } from "./access";
 
 export async function adminPage(req: Request, res: Response): Promise<void> {
-  const principal = dashboardPrincipal(req);
-  if (process.env.WEBSITE_INSTANCE_ID && !principal) {
-    res.send(401, "sign in required");
-    return;
-  }
-  if (process.env.WEBSITE_INSTANCE_ID && principal && !canReadDashboard(principal)) {
-    res.send(403, "TaskBrain Admin requires the Admin or Reader app role.");
-    return;
-  }
+  const access = checkDashboardAccess(req, res, {
+    need: "read",
+    json: false,
+    denied: "TaskBrain Admin requires the Admin or Reader app role.",
+  });
+  if (!access) return;
+  const principal = access === "local" ? undefined : access;
 
   const raw = String(req.params.section ?? "overview").toLowerCase();
   const signedIn = principal?.name ?? "local";
-  const canWrite = !process.env.WEBSITE_INSTANCE_ID || Boolean(principal && canAdminDashboard(principal));
+  const canWrite = !authEnforced() || Boolean(principal && canAdminDashboard(principal));
   const query = queryOf(req);
   const tab = query.get("tab") ?? "";
 
@@ -312,7 +284,7 @@ async function renderSection(
     }
     case "recovery": {
       const incidents = await listOpenIncidents().catch(() => []);
-      return renderRecovery(signedIn, incidents, Boolean(process.env.WEBSITE_INSTANCE_ID && canWrite), meetingCsrfToken("recovery"));
+      return renderRecovery(signedIn, incidents, Boolean(authEnforced() && canWrite), meetingCsrfToken("recovery"));
     }
     case "models":
       return renderModels(signedIn);
@@ -1274,16 +1246,13 @@ export async function savePmoBoard(req: Request, res: Response): Promise<void> {
   }
 }
 
-function requireAdminPrincipal(req: Request, res: Response): DashboardPrincipal | "local" | undefined {
-  const principal = dashboardPrincipal(req);
-  if (process.env.WEBSITE_INSTANCE_ID && !principal) {
-    res.send(401, "sign in required");
-    return undefined;
-  }
-  if (process.env.WEBSITE_INSTANCE_ID && principal && !canAdminDashboard(principal)) {
-    res.send(403, "TaskBrain Admin role required");
-    return undefined;
-  }
+function requireAdminPrincipal(req: Request, res: Response): Actor | undefined {
+  const access = checkDashboardAccess(req, res, {
+    need: "admin",
+    json: false,
+    denied: "TaskBrain Admin role required",
+  });
+  if (!access) return undefined;
   const origin = req.header("origin");
   const host = req.header("host");
   if (origin && host) {
@@ -1297,7 +1266,7 @@ function requireAdminPrincipal(req: Request, res: Response): DashboardPrincipal 
       return undefined;
     }
   }
-  return principal ?? "local";
+  return access;
 }
 
 export async function saveOrgDirectory(req: Request, res: Response): Promise<void> {
@@ -1617,15 +1586,13 @@ export function renderExecutionGraph(signedIn: string, canWrite = true): string 
 }
 
 export async function readExecutionGraphApi(req: Request, res: Response): Promise<void> {
-  const principal = dashboardPrincipal(req);
-  if (process.env.WEBSITE_INSTANCE_ID && !principal) {
-    res.send(401, { error: "sign in required" });
-    return;
-  }
-  if (process.env.WEBSITE_INSTANCE_ID && principal && !canReadDashboard(principal)) {
-    res.send(403, { error: "Admin or Reader app role required" });
-    return;
-  }
+  const access = checkDashboardAccess(req, res, {
+    need: "read",
+    json: true,
+    denied: "Admin or Reader app role required",
+  });
+  if (!access) return;
+  const principal = access === "local" ? undefined : access;
   if (!graphEnabled()) {
     res.send(503, { error: "execution graph disabled" });
     return;
@@ -1987,15 +1954,12 @@ export function renderMemory(
 }
 
 export async function readMemoryFactsApi(req: Request, res: Response): Promise<void> {
-  const principal = dashboardPrincipal(req);
-  if (process.env.WEBSITE_INSTANCE_ID && !principal) {
-    res.send(401, { error: "sign in required" });
-    return;
-  }
-  if (process.env.WEBSITE_INSTANCE_ID && principal && !canReadDashboard(principal)) {
-    res.send(403, { error: "Admin or Reader app role required" });
-    return;
-  }
+  const access = checkDashboardAccess(req, res, {
+    need: "read",
+    json: true,
+    denied: "Admin or Reader app role required",
+  });
+  if (!access) return;
   if (!memoryFactsEnabled()) {
     res.send(200, { facts: [] });
     return;
@@ -2030,15 +1994,12 @@ export async function readMemoryFactsApi(req: Request, res: Response): Promise<v
 }
 
 export async function readMcpHealthApi(req: Request, res: Response): Promise<void> {
-  const principal = dashboardPrincipal(req);
-  if (process.env.WEBSITE_INSTANCE_ID && !principal) {
-    res.send(401, { error: "sign in required" });
-    return;
-  }
-  if (process.env.WEBSITE_INSTANCE_ID && principal && !canReadDashboard(principal)) {
-    res.send(403, { error: "Admin or Reader app role required" });
-    return;
-  }
+  const access = checkDashboardAccess(req, res, {
+    need: "read",
+    json: true,
+    denied: "Admin or Reader app role required",
+  });
+  if (!access) return;
   try {
     const health = await mcpServerHealth();
     res.header("Cache-Control", "private, max-age=15");
@@ -2076,25 +2037,6 @@ function ingestHealthPanel(h?: IngestHealthDoc): string {
     ${h.plaudError ? `<p class="pad">${pill("Plaud error", "err")} ${esc(h.plaudError)}</p>` : ""}
     ${err}
   </section>`;
-}
-
-function claims(req: Pick<Request, "header">, typ: string): string[] {
-  const raw = req.header("x-ms-client-principal");
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as {
-      claims?: { typ: string; val: string }[];
-    };
-    return (parsed.claims ?? [])
-      .filter((c) => c.typ === typ || c.typ.endsWith(`/${typ}`))
-      .map((c) => c.val);
-  } catch {
-    return [];
-  }
-}
-
-function claim(req: Pick<Request, "header">, typ: string): string | undefined {
-  return claims(req, typ)[0];
 }
 
 function statusTone(status: string): Tone {
