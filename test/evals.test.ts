@@ -9,6 +9,7 @@ import {
   validateIntentFixtures,
 } from "../src/evals/fixtures";
 import { nativeToolCatalog } from "../src/tools/registry";
+import { loadConfig } from "../src/config";
 
 /** Tools that belong to the team follow-through product, never to tier 1. */
 const TIER2_TOOL_PREFIXES = ["smartsheet__", "propose_smartsheet", "assign_work", "nudge_work", "complete_work",
@@ -41,10 +42,12 @@ describe("eval fixtures", () => {
     }
   });
 
-  it("agent fixtures only name tools that exist", () => {
+  it("agent fixtures only name tools and profiles that exist", () => {
     const native = new Set(nativeToolCatalog().map((tool) => tool.name));
+    const profiles = new Set(Object.keys(loadConfig<{ profiles: Record<string, unknown> }>("agents").profiles));
     for (const tier of EVAL_TIERS) {
       for (const fixture of loadAgentFixtures(tier)) {
+        if (fixture.profile) assert.ok(profiles.has(fixture.profile), `${fixture.name}: unknown profile ${fixture.profile}`);
         for (const name of [...fixture.requiredAnyTools, ...(fixture.forbiddenTools ?? [])]) {
           if (name.includes("__")) continue; // MCP tools are discovered at runtime
           assert.ok(native.has(name), `${fixture.name}: unknown tool ${name}`);

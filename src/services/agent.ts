@@ -58,7 +58,7 @@ Return:
 "response":"brief safe response for help/refuse, otherwise empty","confidence":0-1,"assumptions":[],"continuesPending":false,
 "clarification":"optional focused question","intents":[{
 "kind":"respond|read|capture|act|clarify","standalone":"complete context-resolved wording",
-"confidence":0-1,"explicit":true|false,"captureKind":"task|idea|reference",
+"domain":"assistant|smartsheet|team","confidence":0-1,"explicit":true|false,"captureKind":"task|idea|reference",
 "title":"short title","detail":"useful detail","due":"ISO date","tags":[],
 "links":[],"ambiguity":"material uncertainty","missing":[],"question":"focused question"}]}
 
@@ -115,6 +115,11 @@ Rules:
 - capture is a personal task, idea, or reference the user clearly wants retained.
 - read is a request to retrieve or inspect information without changing it.
 - act is a request to change, schedule, cancel, complete, publish, assign work, or operate on a system.
+- Every read and act names a domain. assistant: the requester's own notes, memory,
+  meetings, calendar, mail, files, reminders, public web, and help. smartsheet: live
+  Smartsheet sheets, rows, risk registers, project trackers. team: the org directory,
+  assigning or checking on other people's work, TaskBrain boards and cards, commitments,
+  shared projects and the execution graph. When unsure, assistant.
 - For a read, facts that enabled tools can discover (source, date, record id, current
   value, or which matching item is newest) are not missing user context. Proceed and
   let the downstream agent choose tools; do not ask the user which system to search.

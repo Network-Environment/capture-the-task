@@ -1,9 +1,9 @@
 /**
  * Smartsheet is the live PMO system of record. This module never copies sheet
  * rows into Cosmos. It only: (1) injects a tiny alias catalog into the pmo
- * prompt, (2) decides when a message is PMO vs personal-note recall, (3)
- * after a captured task, proposes a parked update_rows on a high-confidence
- * existing row. Writes always go through approvals (confirmTools).
+ * prompt, (2) offers isPmoRequest as the keyword fallback when the intent
+ * interpreter did not name a domain, (3) proposes a parked update_rows on a
+ * high-confidence existing row. Writes always go through approvals.
  */
 import { loadConfig } from "../config";
 import { overlapScore } from "../meetings/match";
@@ -58,12 +58,6 @@ export function isPmoRequest(text: string): boolean {
   if (SMARTSHEET_RE.test(text)) return true;
   const lower = text.toLowerCase();
   return catalogSheets().some((s) => s.alias && lower.includes(s.alias.toLowerCase()));
-}
-
-/** Personal-note recall vs live PMO/tools. */
-export function agentProfileFor(kind: "action" | string, text: string): string | undefined {
-  if (kind !== "action") return undefined;
-  return isPmoRequest(text) ? "pmo" : undefined;
 }
 
 export interface SheetColumn {

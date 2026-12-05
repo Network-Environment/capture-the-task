@@ -39,7 +39,7 @@
       ],
       "tools": ["start_outcome", "continue_outcome", "list_outcomes", "save_skill", "ask_user"],
       "instructions": [
-        "Use start_outcome when the work will not finish in one reply. Each step names a profile: capture, pmo, or digest.",
+        "Use start_outcome when the work will not finish in one reply. Each step names a profile: capture, team, pmo, or digest.",
         "A step runs under that profile's tools, then writes its result onto the outcome.",
         "Use continue_outcome after the user answers a paused outcome or approves its pending action.",
         "save_skill stores the recent tool trace. Running the skill later still waits for approval on shared changes."

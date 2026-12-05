@@ -85,7 +85,7 @@ function capturePlan(text: string): IntentPlan {
   };
 }
 
-function actPlan(text: string): IntentPlan {
+function actPlan(text: string, domain?: IntentPlan["intents"][number]["domain"]): IntentPlan {
   return {
     disposition: "proceed",
     reason: "understood",
@@ -97,6 +97,7 @@ function actPlan(text: string): IntentPlan {
         standalone: text,
         confidence: 0.95,
         explicit: true,
+        ...(domain ? { domain } : {}),
         tags: [],
         links: [],
       },
@@ -200,9 +201,9 @@ describe("processCapture response contract", () => {
     assert.equal(ran, false);
   });
 
-  it("runs Smartsheet work on the pmo profile", async () => {
-    const text = "Update the risk register status row for commissioning.";
-    setInterpretIntentForTests(async () => actPlan(text));
+  it("runs Smartsheet work on the pmo profile when the interpreter names the domain", async () => {
+    const text = "Update the status row for commissioning.";
+    setInterpretIntentForTests(async () => actPlan(text, "smartsheet"));
     let profile: string | undefined;
     setRunAgentForTests(async (_ctx, _message, profileName) => {
       profile = profileName;
@@ -220,9 +221,27 @@ describe("processCapture response contract", () => {
     assert.match(out.body, /Prepared the row change/);
   });
 
-  it("routes TaskBrain cards away from Smartsheet and rejects invented approval ids", async () => {
-    const text = "On the HR-Talent Acquisition card add these roles.";
+  it("falls back to the Smartsheet keyword check when the domain is missing", async () => {
+    const text = "Update the risk register status row for commissioning.";
     setInterpretIntentForTests(async () => actPlan(text));
+    let profile: string | undefined;
+    setRunAgentForTests(async (_ctx, _message, profileName) => {
+      profile = profileName;
+      return "Prepared the row change.";
+    });
+    await processCapture({
+      userId: "user-pmo-fallback",
+      channel: "teams",
+      conversationId: "conv-pmo-fallback",
+      policy: channelPolicy("teams", { scope: "private", allowActions: true }),
+      text,
+    });
+    assert.equal(profile, "pmo");
+  });
+
+  it("routes TaskBrain cards to the team profile and rejects invented approval ids", async () => {
+    const text = "On the HR-Talent Acquisition card add these roles.";
+    setInterpretIntentForTests(async () => actPlan(text, "team"));
     let profile: string | undefined;
     setRunAgentForTests(async (_ctx, _message, profileName) => {
       profile = profileName;
@@ -235,9 +254,27 @@ describe("processCapture response contract", () => {
       policy: channelPolicy("teams", { scope: "private", allowActions: true }),
       text,
     });
-    assert.equal(profile, undefined);
+    assert.equal(profile, "team");
     assert.equal(out.title, "Not changed");
     assert.doesNotMatch(out.body, /\bpa-1\b/);
+  });
+
+  it("keeps personal Microsoft 365 work on the capture profile", async () => {
+    const text = "Move my next meeting with Joe to Friday.";
+    setInterpretIntentForTests(async () => actPlan(text, "assistant"));
+    let profile: string | undefined;
+    setRunAgentForTests(async (_ctx, _message, profileName) => {
+      profile = profileName;
+      return "Found the meeting; the move is parked for approval.";
+    });
+    await processCapture({
+      userId: "user-m365",
+      channel: "teams",
+      conversationId: "conv-m365",
+      policy: channelPolicy("teams", { scope: "private", allowActions: true }),
+      text,
+    });
+    assert.equal(profile, "capture");
   });
 
   it("parks a shared mail send and guides an unsigned calendar read", async () => {

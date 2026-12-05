@@ -2,6 +2,13 @@ import type { Channel } from "../channels/types";
 
 export type IntentKind = "respond" | "read" | "capture" | "act" | "clarify";
 export type CaptureKind = "task" | "idea" | "reference";
+/**
+ * Which product a read or act belongs to. assistant is the personal
+ * capture + Microsoft 365 assistant (the default). smartsheet and team select
+ * the specialist profiles for the team follow-through product.
+ */
+export type IntentDomain = "assistant" | "smartsheet" | "team";
+export const INTENT_DOMAINS: IntentDomain[] = ["assistant", "smartsheet", "team"];
 export type MessageDisposition = "proceed" | "clarify" | "help" | "refuse";
 export type IntentReason =
   | "understood"
@@ -37,6 +44,8 @@ export interface InterpretedIntent {
   standalone: string;
   confidence: number;
   explicit: boolean;
+  /** Set on read and act intents. Absent means the interpreter did not say. */
+  domain?: IntentDomain;
   captureKind?: CaptureKind;
   title?: string;
   detail?: string;
@@ -180,11 +189,15 @@ export function validateIntentPlan(raw: unknown): IntentPlan | undefined {
     const missing = Array.isArray(i.missing)
       ? i.missing.map(String).filter((v) => !/^(none|n\/a|no)$/i.test(v.trim()))
       : [];
+    const domain = INTENT_DOMAINS.includes(i.domain as IntentDomain)
+      ? (i.domain as IntentDomain)
+      : undefined;
     intents.push({
       kind,
       standalone,
       confidence: normalizeConfidence(i.confidence),
       explicit: i.explicit === true,
+      ...(domain && (kind === "read" || kind === "act") ? { domain } : {}),
       captureKind,
       title: typeof i.title === "string" ? i.title.trim() : undefined,
       detail: typeof i.detail === "string" ? i.detail : undefined,

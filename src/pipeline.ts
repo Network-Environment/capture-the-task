@@ -36,7 +36,7 @@ import {
 import { recordConversationTurn } from "./services/sessionFold";
 import { logActivity } from "./services/activityLog";
 import { handleApprovalCommand } from "./services/approvals";
-import { agentProfileFor } from "./services/smartsheet";
+import { profileForIntent } from "./services/profiles";
 import { Channel } from "./channels/types";
 import {
   evaluateOperation,
@@ -660,6 +660,13 @@ async function executeIntent(
   if (intent.kind === "respond") {
     return execute(input, intent.standalone, source, { kind: "conversation" }, recent, history);
   }
+  const profile = profileForIntent(intent, {
+    userId: input.userId,
+    origin: "user_message",
+    channel: input.channel,
+    inputMode: source,
+    traceId: input.traceId,
+  });
   if (intent.kind === "read") {
     const ctx: ToolContext = {
         userId: input.userId,
@@ -679,7 +686,7 @@ async function executeIntent(
         onProgress: input.onProgress,
         questionAlreadyAsked: input.questionAlreadyAsked,
     };
-    const result = await runAgent(ctx, intent.standalone, undefined, recent, history);
+    const result = await runAgent(ctx, intent.standalone, profile, recent, history);
     return agentOutbound(ctx, result, "TaskBrain");
   }
   if (intent.kind === "capture") {
@@ -761,13 +768,7 @@ async function executeIntent(
         onProgress: input.onProgress,
         questionAlreadyAsked: input.questionAlreadyAsked,
     };
-    const result = await runAgent(
-      ctx,
-      intent.standalone,
-      agentProfileFor("action", intent.standalone),
-      recent,
-      history
-    );
+    const result = await runAgent(ctx, intent.standalone, profile, recent, history);
     return agentOutbound(ctx, result, "Done");
   }
   return {

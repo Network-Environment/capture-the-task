@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { requiresApproval } from "../src/services/approvals";
 import {
-  agentProfileFor,
   chooseSheetUpdate,
   columnWriteValue,
   formatWriteApproval,
@@ -18,14 +17,11 @@ import {
   type SheetColumn,
 } from "../src/services/smartsheet";
 
-test("PMO wording is an action profile, greetings are not", () => {
+test("PMO keyword fallback recognises Smartsheet wording, not greetings or boards", () => {
   assert.equal(isPmoRequest("hey"), false);
   assert.equal(isPmoRequest("remind me what I captured about vendor delay"), false);
   assert.equal(isPmoRequest("what's open on the risk register?"), true);
   assert.equal(isPmoRequest("update the Smartsheet row for vendor delay"), true);
-  assert.equal(agentProfileFor("action", "what's open on the risk register?"), "pmo");
-  assert.equal(agentProfileFor("action", "schedule a Friday digest"), undefined);
-  assert.equal(agentProfileFor("question", "risk register"), undefined);
   assert.equal(isPmoRequest("create an ephemeral Admin board"), false);
   assert.equal(isPmoRequest("on the HR-Talent Acquisition card add these roles"), false);
   assert.equal(isPmoRequest("add this item to the TaskBrain PMO board"), false);
