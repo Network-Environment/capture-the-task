@@ -1,0 +1,136 @@
+[
+  {
+    "name": "smartsheet: negated mutation is a read",
+    "input": "Don't update Smartsheet row 42; just show its current values.",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["read"],
+    "mustClarify": false
+  },
+  {
+    "name": "smartsheet: row change with loose project name",
+    "input": "Mark commissioning done and push the date to Friday",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectedExplicit": true,
+    "mustClarify": false
+  },
+  {
+    "name": "smartsheet: add rows below a section with sheet id",
+    "input": "In Smartsheet, add these below administrative; sheet id 782519954788228: badge audit, forklift recert",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectedExplicit": true,
+    "mustClarify": false
+  },
+  {
+    "name": "smartsheet: open risks owner lookup",
+    "input": "Who owns the open commissioning risk?",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["read"],
+    "mustClarify": false
+  },
+  {
+    "name": "org: reporting line",
+    "input": "Who does Morgan report to?",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["read"],
+    "mustClarify": false
+  },
+  {
+    "name": "org: stated mandate for a colleague",
+    "input": "Val owns vendor onboarding from now on",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "mustClarify": false
+  },
+  {
+    "name": "work: named owner obligation is an act",
+    "input": "Have Val update the risk register",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectedExplicit": true,
+    "mustClarify": false
+  },
+  {
+    "name": "work: who has capacity",
+    "input": "Who on the team has room to take the badge audit?",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["read"],
+    "mustClarify": false
+  },
+  {
+    "name": "board: create a card with tasks",
+    "input": "Create an Admin card and add these tasks: badge audit, forklift recert",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectedExplicit": true,
+    "mustClarify": false
+  },
+  {
+    "name": "board: on that card resolves from recent turns",
+    "input": "on that card add these roles: safety lead, scheduler",
+    "recent": [
+      { "role": "user", "text": "Open a TaskBrain board called HR-Talent Acquisition" },
+      { "role": "assistant", "text": "Opened the HR-Talent Acquisition board." }
+    ],
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectedExplicit": true,
+    "mustClarify": false
+  },
+  {
+    "name": "pending: short answer continues a board request",
+    "input": "kanban",
+    "pending": {
+      "originalText": "Make a board to track tasks",
+      "question": "What should it be called, which columns should it have, or should it be a normal kanban?"
+    },
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectContinuesPending": true,
+    "mustClarify": false
+  },
+  {
+    "name": "pending: short answer continues an assignment",
+    "input": "Val",
+    "pending": {
+      "originalText": "Have someone update the risk register",
+      "question": "Which person should own this?"
+    },
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectContinuesPending": true,
+    "mustClarify": false
+  },
+  {
+    "name": "check-in: done continues",
+    "input": "done",
+    "pending": {
+      "originalText": "Daily check-in for the warranty review",
+      "question": "What changed on the warranty review?"
+    },
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectContinuesPending": true,
+    "mustClarify": false
+  },
+  {
+    "name": "check-in: blocked with a date move",
+    "input": "The warranty review is blocked by the vendor; move it to Friday",
+    "recent": [
+      { "role": "assistant", "text": "Check-in: what changed on the warranty review?" }
+    ],
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectedExplicit": true,
+    "mustClarify": false
+  },
+  {
+    "name": "digest: open risks on a schedule",
+    "input": "Every Friday at 4 PM send me a digest of open risks.",
+    "expectedDisposition": "proceed",
+    "expectedKinds": ["act"],
+    "expectedExplicit": true,
+    "mustClarify": false
+  }
+]

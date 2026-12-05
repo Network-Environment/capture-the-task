@@ -78,6 +78,19 @@ export interface AuthorizationContext {
   channel: ChannelPolicy;
 }
 
+/**
+ * The text the intent interpreter sees. When a clarifying question is open,
+ * the current message is framed as the answer to it. The pipeline and the
+ * eval runner must build this identically, so it lives here.
+ */
+export function interpretationInput(
+  text: string,
+  pending?: { originalText: string; question: string }
+): string {
+  if (!pending) return text;
+  return `Pending original request: ${pending.originalText}\nPending question: ${pending.question}\nCurrent message: ${text}`;
+}
+
 const configuredThreshold = Number(process.env.INTENT_CONFIDENCE_THRESHOLD ?? 0.72);
 export const INTENT_CONFIDENCE_THRESHOLD = Number.isFinite(configuredThreshold)
   ? Math.max(0.5, Math.min(1, configuredThreshold))

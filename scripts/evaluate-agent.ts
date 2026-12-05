@@ -1,60 +1,85 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+/**
+ * Agent tool-selection evals. Tools run as stubs; the assertion is which
+ * tools the agent reached for.
+ *
+ *   npm run agent:evaluate              # tier 1 (gating)
+ *   npm run agent:evaluate -- --tier 2  # tier 2 (reported)
+ *   npm run agent:evaluate -- --tier all
+ *   npm run agent:evaluate -- calendar  # name filter
+ */
 import { channelPolicy } from "../src/channels/types";
-import { runAgent } from "../src/services/agent";
+import { runAgent, profileToolNames } from "../src/services/agent";
 import { scheduledReadToolEnvelope } from "../src/tools/registry";
+import { loadAgentFixtures, parseTierArg, type AgentFixture } from "../src/evals/fixtures";
 
-interface Fixture {
-  name: string;
-  input: string;
-  requiredAnyTools: string[];
-  forbiddenTools?: string[];
+async function envelopeFor(fixture: AgentFixture, readEnvelope: string[]): Promise<string[] | undefined> {
+  if (fixture.envelope === "profile") return undefined;
+  return readEnvelope;
+}
+
+async function runFixture(fixture: AgentFixture, readEnvelope: string[]): Promise<{ ok: boolean; notes: string[] }> {
+  const called: string[] = [];
+  const allowedTools = await envelopeFor(fixture, readEnvelope);
+  const offered = await profileToolNames(fixture.profile);
+  const notes: string[] = [];
+  const unknown = [
+    ...fixture.requiredAnyTools,
+    ...(fixture.forbiddenTools ?? []),
+  ].filter((name) => !offered.includes(name) && !name.includes("__"));
+  if (unknown.length && fixture.envelope === "profile") {
+    notes.push(`warning: ${unknown.join(",")} not offered by profile ${fixture.profile ?? "default"}`);
+  }
+  await runAgent(
+    {
+      userId: "agent-evaluation",
+      origin: "system",
+      channel: "internal",
+      trigger: "agent_tool_eval",
+      authorization: {
+        explicit: true,
+        confidence: 1,
+        channel: channelPolicy("teams", { allowActions: fixture.envelope === "profile" }),
+      },
+      allowedTools,
+      dryRunTools: true,
+      observeToolCall: (name) => called.push(name),
+    },
+    fixture.input,
+    fixture.profile
+  );
+  const required =
+    fixture.requiredAnyTools.some((name) => called.includes(name)) ||
+    (fixture.requiredAnyToolPrefixes ?? []).some((prefix) => called.some((name) => name.startsWith(prefix)));
+  const forbidden = (fixture.forbiddenTools ?? []).filter((name) => called.includes(name));
+  const ok = required && forbidden.length === 0;
+  if (!ok) {
+    notes.push(`expected any=${[...fixture.requiredAnyTools, ...(fixture.requiredAnyToolPrefixes ?? []).map((p) => `${p}*`)].join(",")}`);
+    notes.push(`forbidden=${(fixture.forbiddenTools ?? []).join(",")}`);
+    notes.push(`called=${called.join(",") || "(none)"}`);
+  }
+  return { ok, notes };
 }
 
 async function main(): Promise<void> {
-  let fixtures = JSON.parse(
-    readFileSync(resolve(process.cwd(), "config/agent.evals.json"), "utf8")
-  ) as Fixture[];
-  if (process.argv[2]) {
-    fixtures = fixtures.filter((fixture) =>
-      fixture.name.toLowerCase().includes(process.argv[2].toLowerCase())
-    );
-  }
-
-  const allowedTools = await scheduledReadToolEnvelope();
-  let passed = 0;
-  for (const fixture of fixtures) {
-    const called: string[] = [];
-    await runAgent(
-      {
-        userId: "agent-evaluation",
-        origin: "system",
-        channel: "internal",
-        trigger: "agent_tool_eval",
-        authorization: {
-          explicit: true,
-          confidence: 1,
-          channel: channelPolicy("teams", { allowActions: false }),
-        },
-        allowedTools,
-        dryRunTools: true,
-        observeToolCall: (name) => called.push(name),
-      },
-      fixture.input
-    );
-    const required = fixture.requiredAnyTools.some((name) => called.includes(name));
-    const forbidden = (fixture.forbiddenTools ?? []).filter((name) => called.includes(name));
-    const ok = required && forbidden.length === 0;
-    if (ok) passed++;
-    console.log(`${ok ? "PASS" : "FAIL"} ${fixture.name}`);
-    if (!ok) {
-      console.log(`  expected any=${fixture.requiredAnyTools.join(",")}`);
-      console.log(`  forbidden=${(fixture.forbiddenTools ?? []).join(",")}`);
-      console.log(`  called=${called.join(",") || "(none)"}`);
+  const { tiers, filter } = parseTierArg(process.argv.slice(2));
+  const readEnvelope = await scheduledReadToolEnvelope();
+  let failed = 0;
+  for (const tier of tiers) {
+    let fixtures = loadAgentFixtures(tier);
+    if (filter) {
+      fixtures = fixtures.filter((fixture) => fixture.name.toLowerCase().includes(filter.toLowerCase()));
     }
+    let passed = 0;
+    for (const fixture of fixtures) {
+      const { ok, notes } = await runFixture(fixture, readEnvelope);
+      if (ok) passed++;
+      console.log(`${ok ? "PASS" : "FAIL"} [tier ${tier}] ${fixture.name}`);
+      for (const note of notes) console.log(`  ${note}`);
+    }
+    console.log(`tier ${tier}: ${passed}/${fixtures.length} agent tool evaluations passed`);
+    failed += fixtures.length - passed;
   }
-  console.log(`${passed}/${fixtures.length} agent tool evaluations passed`);
-  process.exit(passed === fixtures.length ? 0 : 1);
+  process.exit(failed === 0 ? 0 : 1);
 }
 
 void main();

@@ -5,3 +5,4 @@ dist/
 infra/*.json
 .DS_Store
 functions/meeting-ingest/local.settings.json
+config/evals/*.local.json

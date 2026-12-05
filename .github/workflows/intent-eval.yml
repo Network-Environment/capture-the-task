@@ -41,9 +41,15 @@ jobs:
             VAL=$(jq -r --arg k "$KEY" '.[] | select(.name==$k) | .value' <<<"$SETTINGS")
             [ -n "$VAL" ] && [ "$VAL" != "null" ] && printf '%s=%s\n' "$KEY" "$VAL" >> "$GITHUB_ENV"
           done
-      - name: Evaluate intent fixtures
-        run: npm run intent:evaluate
-      - name: Evaluate agent tool fixtures
-        run: npm run agent:evaluate
+      - name: Evaluate tier 1 intent fixtures (gating)
+        run: npm run intent:evaluate -- --tier 1
+      - name: Evaluate tier 1 agent tool fixtures (gating)
+        run: npm run agent:evaluate -- --tier 1
+      - name: Evaluate tier 2 intent fixtures (reported)
+        continue-on-error: true
+        run: npm run intent:evaluate -- --tier 2
+      - name: Evaluate tier 2 agent tool fixtures (reported)
+        continue-on-error: true
+        run: npm run agent:evaluate -- --tier 2
       - name: Evaluate deterministic reliability gates
         run: npx tsx --test test/reliability.test.ts

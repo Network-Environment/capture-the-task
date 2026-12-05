@@ -41,6 +41,7 @@ import { graphEnabled, searchExecutionGraph } from "./graph/store";
 import { canViewMeetings } from "./meetings/access";
 import {
   evaluateOperation,
+  interpretationInput,
   planNeedsClarification,
   type ChannelPolicy,
   type InterpretedIntent,
@@ -379,11 +380,8 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
   const enabled = envFlag("INTENT_GATEWAY_ENABLED", PRODUCTION_FLAG_DEFAULTS.INTENT_GATEWAY_ENABLED);
   let plan: IntentPlan | undefined;
   if (enabled || shadow) {
-    const interpretationText = pending
-      ? `Pending original request: ${pending.originalText}\nPending question: ${pending.question}\nCurrent message: ${text}`
-      : text;
     try {
-      plan = await interpretIntent(interpretationText, recent, attribution, history);
+      plan = await interpretIntent(interpretationInput(text, pending), recent, attribution, history);
       if (plan) plan = restrainShortReply(text, plan, Boolean(pending));
     } catch (err) {
       if (!shadow) throw err;

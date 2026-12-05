@@ -503,6 +503,12 @@ function filterTools(all: ChatCompletionTool[], allow: "*" | string[]): ChatComp
   );
 }
 
+/** Tool names a profile would be offered. Used by the eval runner and the admin page. */
+export async function profileToolNames(profileName?: string): Promise<string[]> {
+  const { profile } = getProfile(profileName);
+  return filterTools(await allToolDefinitions(), profile.tools).map((tool) => tool.function.name);
+}
+
 const MAX_TOOL_ROUNDS = 8;
 const AGENT_RUN_CAP = 80_000;
 

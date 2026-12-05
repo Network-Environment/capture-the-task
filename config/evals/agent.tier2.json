@@ -1,0 +1,48 @@
+[
+  {
+    "name": "org: reporting lookup",
+    "input": "Who does Morgan report to?",
+    "profile": "team",
+    "requiredAnyTools": ["lookup_org"],
+    "forbiddenTools": ["web_search", "search_my_calendar"]
+  },
+  {
+    "name": "org: capacity question uses workload",
+    "input": "Who on the team has room to take the badge audit?",
+    "profile": "team",
+    "requiredAnyTools": ["list_org_workload", "suggest_assignee", "list_workload"],
+    "forbiddenTools": ["web_search", "search_my_calendar"]
+  },
+  {
+    "name": "work: named owner obligation assesses fit first",
+    "input": "Have Val update the risk register",
+    "profile": "team",
+    "envelope": "profile",
+    "requiredAnyTools": ["assess_assignment", "lookup_org", "assign_work"],
+    "forbiddenTools": ["save_note", "web_search"]
+  },
+  {
+    "name": "board: create a card uses the native board",
+    "input": "Create an Admin card and add these tasks: badge audit, forklift recert",
+    "profile": "team",
+    "envelope": "profile",
+    "requiredAnyTools": ["open_pmo_board", "list_pmo_boards", "add_pmo_item"],
+    "forbiddenTools": ["propose_smartsheet_update", "save_note"]
+  },
+  {
+    "name": "smartsheet: row change goes through propose",
+    "input": "Mark commissioning done and push the date to Friday",
+    "profile": "pmo",
+    "envelope": "profile",
+    "requiredAnyTools": ["propose_smartsheet_update"],
+    "forbiddenTools": ["smartsheet__update_rows", "save_note"]
+  },
+  {
+    "name": "smartsheet: open risks owner reads the sheet",
+    "input": "Who owns the open commissioning risk?",
+    "profile": "pmo",
+    "requiredAnyTools": ["propose_smartsheet_update", "meeting_actions", "recall_notes"],
+    "forbiddenTools": ["web_search"],
+    "requiredAnyToolPrefixes": ["smartsheet__"]
+  }
+]

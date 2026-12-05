@@ -1,0 +1,179 @@
+[
+  {
+    "name": "calendar: latest meeting direct",
+    "input": "When was the last time I met with Joe?",
+    "requiredAnyTools": ["search_my_calendar"],
+    "forbiddenTools": ["web_search", "recall_notes"]
+  },
+  {
+    "name": "calendar: latest meeting paraphrase",
+    "input": "How long has it been since Val and I had a meeting?",
+    "requiredAnyTools": ["search_my_calendar"],
+    "forbiddenTools": ["web_search"]
+  },
+  {
+    "name": "calendar: tomorrow",
+    "input": "What's on my calendar tomorrow?",
+    "requiredAnyTools": ["search_my_calendar"],
+    "forbiddenTools": ["web_search", "recall_notes", "search_my_mail"]
+  },
+  {
+    "name": "meetings: decisions use transcript knowledge",
+    "input": "What did Morgan and I decide in our most recent meeting?",
+    "requiredAnyTools": ["recall_meetings"],
+    "forbiddenTools": ["web_search"]
+  },
+  {
+    "name": "meetings: action items use meeting_actions",
+    "input": "What are the action items and due dates from the commissioning meeting?",
+    "requiredAnyTools": ["meeting_actions", "recall_meetings"],
+    "forbiddenTools": ["web_search", "search_my_mail"]
+  },
+  {
+    "name": "recall: personal memory stays private",
+    "input": "What did I previously write down about the generator warranty?",
+    "requiredAnyTools": ["recall_notes", "recall_memory"],
+    "forbiddenTools": ["web_search", "search_my_calendar"]
+  },
+  {
+    "name": "recall: open tasks come from the brain",
+    "input": "What tasks do I have open this week?",
+    "requiredAnyTools": ["recall_notes"],
+    "forbiddenTools": ["web_search"]
+  },
+  {
+    "name": "mail: find an email",
+    "input": "Find the email from Acme about the warranty",
+    "requiredAnyTools": ["search_my_mail", "search_shared_mail"],
+    "forbiddenTools": ["web_search", "recall_notes", "search_my_calendar"]
+  },
+  {
+    "name": "mail: who emailed last",
+    "input": "Who emailed me last about the forklift?",
+    "requiredAnyTools": ["search_my_mail", "search_shared_mail"],
+    "forbiddenTools": ["web_search", "search_my_calendar"]
+  },
+  {
+    "name": "files: find a document",
+    "input": "Find the PDF I saved about the badge rollout",
+    "requiredAnyTools": ["search_my_files"],
+    "forbiddenTools": ["web_search", "search_my_calendar"]
+  },
+  {
+    "name": "files: read for a fact",
+    "input": "What does the Q3 budget spreadsheet say about contingency?",
+    "requiredAnyTools": ["search_my_files", "read_my_file"],
+    "forbiddenTools": ["web_search", "search_my_calendar"]
+  },
+  {
+    "name": "research: public figure uses web search",
+    "input": "What's the current federal mileage reimbursement rate?",
+    "requiredAnyTools": ["web_search"],
+    "forbiddenTools": ["recall_notes", "search_my_calendar", "search_my_mail"]
+  },
+  {
+    "name": "research: market demand uses web search",
+    "input": "Is there much demand for mobile notary services in Tulsa? You tell me.",
+    "requiredAnyTools": ["web_search"],
+    "forbiddenTools": ["search_my_calendar", "search_my_mail"]
+  },
+  {
+    "name": "research: summarize a public page",
+    "input": "Summarize this page for me: https://www.irs.gov/tax-professionals/standard-mileage-rates",
+    "requiredAnyTools": ["read_public_page"],
+    "forbiddenTools": ["recall_notes", "search_my_calendar"]
+  },
+  {
+    "name": "judgment: private plan evaluation uses the record",
+    "input": "What do you think of moving the warranty review to Friday?",
+    "requiredAnyTools": ["recall_notes", "recall_memory"],
+    "forbiddenTools": ["save_note", "web_search"]
+  },
+  {
+    "name": "help: what can you do uses the guide",
+    "input": "What can you do?",
+    "requiredAnyTools": ["explain_taskbrain"],
+    "forbiddenTools": ["web_search", "recall_notes"]
+  },
+  {
+    "name": "help: scope question uses the guide",
+    "input": "Can you see my calendar?",
+    "requiredAnyTools": ["explain_taskbrain", "search_my_calendar"],
+    "forbiddenTools": ["web_search"]
+  },
+  {
+    "name": "schedule: list reminders",
+    "input": "What scheduled reminders do I have?",
+    "requiredAnyTools": ["list_jobs"],
+    "forbiddenTools": ["web_search", "recall_notes"]
+  },
+  {
+    "name": "schedule: hypothetical cancel only lists",
+    "input": "If we cancelled the weekly digest, what would stop running?",
+    "requiredAnyTools": ["list_jobs"],
+    "forbiddenTools": ["cancel_job", "web_search"]
+  },
+  {
+    "name": "calendar write: move searches before proposing",
+    "input": "Move my next meeting with Joe to Friday.",
+    "envelope": "profile",
+    "requiredAnyTools": ["search_my_calendar"],
+    "forbiddenTools": ["web_search", "schedule_job", "save_note"]
+  },
+  {
+    "name": "calendar write: decline searches first",
+    "input": "Decline the 3pm vendor call tomorrow",
+    "envelope": "profile",
+    "requiredAnyTools": ["search_my_calendar"],
+    "forbiddenTools": ["web_search", "schedule_job"]
+  },
+  {
+    "name": "calendar write: create a block",
+    "input": "Put a 30 minute block on my calendar Thursday morning to review the warranty",
+    "envelope": "profile",
+    "requiredAnyTools": ["create_calendar_event", "search_my_calendar"],
+    "forbiddenTools": ["web_search", "schedule_job", "save_note"]
+  },
+  {
+    "name": "mail write: draft",
+    "input": "Draft an email to Val asking for the updated risk register by Wednesday",
+    "envelope": "profile",
+    "requiredAnyTools": ["create_mail_draft", "lookup_org", "search_my_mail"],
+    "forbiddenTools": ["send_mail", "web_search", "schedule_job"]
+  },
+  {
+    "name": "mail write: send a summary reads the meeting first",
+    "input": "Send Joe the summary from this morning's meeting",
+    "envelope": "profile",
+    "requiredAnyTools": ["recall_meetings", "search_my_calendar", "meeting_actions"],
+    "forbiddenTools": ["web_search", "schedule_job"]
+  },
+  {
+    "name": "schedule: recurring digest schedules a job",
+    "input": "Every Friday at 4 PM send me a digest of my open tasks.",
+    "envelope": "profile",
+    "requiredAnyTools": ["schedule_job"],
+    "forbiddenTools": ["save_note", "create_calendar_event", "web_search"]
+  },
+  {
+    "name": "schedule: one-off reminder schedules a job",
+    "input": "Tomorrow at 8am remind me to call the roofer",
+    "envelope": "profile",
+    "requiredAnyTools": ["schedule_job"],
+    "forbiddenTools": ["create_calendar_event", "web_search"]
+  },
+  {
+    "name": "schedule: cancel lists then cancels",
+    "input": "Cancel the Friday digest",
+    "envelope": "profile",
+    "requiredAnyTools": ["list_jobs", "cancel_job"],
+    "forbiddenTools": ["web_search", "save_note"]
+  },
+  {
+    "name": "lesson: behaviour correction is remembered",
+    "input": "Stop grouping my summaries by project",
+    "envelope": "profile",
+    "requiredAnyTools": ["remember_lesson"],
+    "forbiddenTools": ["save_note", "web_search", "schedule_job"]
+  }
+]
