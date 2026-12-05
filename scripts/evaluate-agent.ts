@@ -9,7 +9,7 @@
  */
 import { channelPolicy } from "../src/channels/types";
 import { runAgent, profileToolNames } from "../src/services/agent";
-import { scheduledReadToolEnvelope } from "../src/tools/registry";
+import { interactiveReadToolEnvelope } from "../src/tools/registry";
 import { loadAgentFixtures, parseTierArg, type AgentFixture } from "../src/evals/fixtures";
 
 async function envelopeFor(fixture: AgentFixture, readEnvelope: string[]): Promise<string[] | undefined> {
@@ -62,7 +62,9 @@ async function runFixture(fixture: AgentFixture, readEnvelope: string[]): Promis
 
 async function main(): Promise<void> {
   const { tiers, filter } = parseTierArg(process.argv.slice(2));
-  const readEnvelope = await scheduledReadToolEnvelope();
+  // The live read envelope (what a user's turn gets), not the scheduled-job one:
+  // the scheduled envelope omits web_search, so research cases were unanswerable.
+  const readEnvelope = await interactiveReadToolEnvelope();
   let failed = 0;
   for (const tier of tiers) {
     let fixtures = loadAgentFixtures(tier);

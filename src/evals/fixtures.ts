@@ -59,8 +59,9 @@ export interface AgentFixture {
   /** Agent profile to run. Defaults to the configured default profile. */
   profile?: string;
   /**
-   * read: the scheduled read-only envelope (default). profile: the profile's
-   * own allowlist, so write tools can be observed before policy parks them.
+   * read: the live interactive read envelope (default), the same tool set a
+   * user's turn gets. profile: the profile's own allowlist, so write tools can
+   * be observed before policy parks them.
    */
   envelope?: "read" | "profile";
   requiredAnyTools: string[];
