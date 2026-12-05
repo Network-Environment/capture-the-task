@@ -107,6 +107,10 @@ Kinds:
   Obligating a named person (including when the speaker is not the owner), recording a
   colleague's mandate, role, or capacity, and a progress reply to an open check-in
   ("done", "blocked by...", "move it to Friday") are act, not capture.
+- A standing alias or a correction to how TaskBrain itself should behave ("from now on",
+  "when I say X I mean Y", "stop doing Z") is one act intent (assistant), explicit true,
+  so it is remembered. Answering it in prose alone saves nothing. A fact about a person,
+  customer, or project ("Acme prefers Tuesday meetings") is a reference capture, not this.
 - respond: conversation, explanation, greetings, acknowledgement, or advice that is not
   an evaluation of an idea or plan.
 - "Save this and tell me what you think" is two ordered intents: the capture, then the read.
