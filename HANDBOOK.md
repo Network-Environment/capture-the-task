@@ -24,6 +24,26 @@ Primary external integration: **Smartsheet** (the org's PMO tool) via its
 hosted MCP server. The integration layer is generic MCP — more services are
 config entries, not code.
 
+### Product tiers
+
+TaskBrain is two products in one codebase, deliberately unequal:
+
+- **Tier 1 — personal capture + Microsoft 365 assistant.** The default
+  `capture` profile: notes, memory, meetings, the requester's own calendar,
+  mail, files, reminders, web research, and help. This is the path held to an
+  excellent standard. Its tool allowlist is small (≤30, pinned by
+  `test/profiles.test.ts`), it loads no org or check-in context, and the
+  tier-1 evals (`config/evals/*.tier1.json`) gate the nightly eval workflow.
+- **Tier 2 — team follow-through.** The `team` profile (org directory, work
+  assignment, check-ins, boards, commitments, execution graph) and the `pmo`
+  profile (live Smartsheet). Reached only when the intent interpreter names
+  the `team` or `smartsheet` domain on a read/act intent
+  (`src/services/profiles.ts`); never on the default path. Tier-2 evals run
+  nightly but do not block.
+
+When a change helps tier 2 at tier 1's expense (prompt length, extra
+per-message lookups, more tools on the default profile), tier 1 wins.
+
 ## 2. Architecture
 
 ```mermaid
@@ -145,23 +165,25 @@ INTENT  (cheap model tier)  — agent.ts::interpretIntent
         stays a quiet capture. There is no other classifier: the intent plan
         is the single decision point.
         │
-        ├── conversation → natural response; nothing persisted or executed
-        ├── task       → Graph → Microsoft To Do (fallback: brain) + note
-        ├── idea/ref   → brain.ts: quiet file (title and path); no critique
+        ├── respond    → natural response; nothing persisted or executed
+        ├── capture/task → Graph → Microsoft To Do (fallback: brain) + note
+        ├── capture/idea|reference → brain.ts: quiet file (title and path)
         │                embed → Blob markdown → Cosmos index
         │                (Cosmos failure deletes the blob)
-        ├── question   → brain.ts::recall (vector) → synthesis tier answer
-        ├── action     → AGENT LOOP; PMO/Smartsheet wording uses the pmo profile
-        │                (live MCP reads). Writes park for approve pa-x.
-        └── followup   → resolved against the private thread (24 turns / 24h, plus one summary)
+        ├── read       → AGENT LOOP, read-only envelope
+        └── act        → AGENT LOOP; writes park for approve pa-x
+             domain → profile (profiles.ts): assistant→capture (default),
+             smartsheet→pmo, team→team. Pronouns resolve against the private
+             thread (24 turns / 24h, plus one summary).
         ▼
 Outbound {title, body, tags} → adapter renders (Adaptive Card / plain text)
 
 AGENT LOOP — agent.ts::runAgent
    profile (config/agents.json): persona + tool allowlist + model route
+   + context blocks the profile lists (org, checkins, smartsheet-catalog)
    + up to 8 lessons chosen by overlap with this request (store cap is 40)
-   tools = native (brain, scheduler, meetings/org, execution graph,
-           web_search) + MCP tools (config-driven discovery)
+   tools = native (src/tools/native/*: notes, jobs, m365, research,
+           smartsheet, team, boards, graph) + MCP tools (config-driven)
    ≤8 tool rounds. Read-only tools returned together run in parallel.
    Writes, ask_user, and note_unmet_request stay sequential.
    Native arguments are validated against the tool schema before dispatch.
@@ -200,12 +222,14 @@ SCHEDULER — jobs-as-data
 | `src/channels/photon.ts` | iMessage adapter via Photon spectrum-ts: stream consumer, allowlist, voice memo fetch, proactive send |
 | `src/channels/deliver.ts` | proactive delivery router (Teams or iMessage by last-used channel) |
 | `src/channels/types.ts` | channel policy, identity resolution, plain-text rendering |
-| `src/services/agent.ts` | structured intent interpretation (cheap tier + escalation), agent loop (profiles), question synthesis |
-| `src/services/intent.ts` | intent contracts, validation, ambiguity threshold, and deterministic operation policy |
+| `src/services/agent.ts` | structured intent interpretation (cheap tier + escalation), agent loop (profiles) |
+| `src/services/intent.ts` | intent contracts (incl. `domain`), validation, ambiguity threshold, and deterministic operation policy |
+| `src/services/profiles.ts` | intent domain → agent profile; the only place tier-2 profiles are chosen |
+| `src/evals/fixtures.ts` | tier-1/tier-2 eval fixture schema and loaders for `config/evals/` |
 | `src/services/router.ts` | task-class → deployment mapping, escalation, **daily token budget guard**, per-run cost ceiling, abort signal, per-call usage logging |
 | `src/services/promptBudget.ts` | shorten older tool evidence and drop older turns so one run fits the route context window |
 | `src/services/modelCost.ts` | list-price USD for the `cheap`, `standard`, and `embed` deployments |
-| `src/services/behaviorVersion.ts` | hash of agents, routes, skills, flags, and the inline triage/intent prompts |
+| `src/services/behaviorVersion.ts` | hash of agents, routes, skills, flags, and the inline intent prompt |
 | `src/services/brain.ts` | user's second brain: embed, markdown → Blob, metadata+embedding → Cosmos (compensating delete), vector recall, undo delete |
 | `src/services/cosmos.ts` | lazy shared Cosmos client; containers constructed on first use |
 | `src/services/agentMemory.ts` | agent's own lessons: store cap 40, at most 8 ranked into the prompt, use counts |
@@ -219,7 +243,7 @@ SCHEDULER — jobs-as-data
 | `src/services/approvals.ts` | immutable high-impact action previews, audited states, `approve/deny <id>` |
 | `src/services/conversations.ts` | per-user, per-channel references (`{user}:teams`, `{user}:imessage`, `{user}:latest`) |
 | `src/services/alerts.ts` | proactive alerts to users and admin |
-| `src/services/activityLog.ts` | event spine: captures, triage, tool/model calls (tokens, USD, trace id), webhooks, job runs, errors |
+| `src/services/activityLog.ts` | event spine: captures, intent plans, tool/model calls (tokens, USD, trace id), webhooks, job runs, errors |
 | `src/admin/dashboard.ts` | sectioned `/admin` portal + authenticated execution graph JSON API |
 | `src/admin/markup.ts` | admin HTML shell, sidebar, shared CSS |
 | `src/admin/client/graph.ts` | bundled Cytoscape execution map, filters, editor, and proposal review |
@@ -227,7 +251,9 @@ SCHEDULER — jobs-as-data
 | `src/org/types.ts` | org directory documents: unit, person, role |
 | `src/org/resolve.ts` | name/alias resolution, search, capped prompt snapshot |
 | `src/org/store.ts` | Cosmos org CRUD + `lookup_org` |
-| `src/tools/registry.ts` | unified tool definitions + dispatch (native + MCP + approval gate) |
+| `src/tools/registry.ts` | aggregator: operation metadata, tool envelopes, MCP merge, `dispatch` (policy gate + routing) |
+| `src/tools/native/*.ts` | native tools by domain (notes, jobs, m365, research, smartsheet, team, boards, graph); each tool = definition + effect + handler |
+| `src/tools/types.ts` | `ToolContext`, `NativeTool`, `ToolRun` |
 | `src/tools/validateArgs.ts` | native tool arguments checked against the declared JSON schema |
 | `src/channels/webhook.ts` | HMAC verification and Graph clientState check for `/api/hooks/:source` |
 | `src/services/connectorHealth.ts` | App Service probes for Graph application access and Plaud account config |
@@ -235,7 +261,8 @@ SCHEDULER — jobs-as-data
 | `src/meetings/` | Teams meeting ingest worker: Graph delta, VTT parse, Foundry summary, Cosmos/Blob, Adam/Val recall |
 | `config/channels.json` | iMessage policy: enabled, allowActions, phone→userId identity map (= allowlist) |
 | `config/mcp.servers.json` | external integrations: url, token env, allowTools, confirmTools |
-| `config/agents.json` | agent profiles (persona, tools glob, route) |
+| `config/agents.json` | agent profiles (persona, tool allowlist, context blocks, skills, route) |
+| `config/evals/` | intent and agent eval fixtures by tier; `*.local.json` exports are gitignored |
 | `config/model.routes.json` | task classes → deployment env vars, escalation rule |
 | `infra/main.bicep` | all Azure resources |
 | `Dockerfile` | multi-stage production image (Node 22, non-root runtime) |
@@ -344,8 +371,9 @@ into Cosmos or Blob. Awareness is on-demand MCP (`smartsheet__search`,
 `smartsheet__get_sheet_summary`) plus optional aliases in
 `config/smartsheet.json` (names/ids in the prompt, never cell data).
 
-PMO / risk-register / sheet questions are `action` and run the **pmo**
-profile. "What did I capture about X" stays `question` (personal notes).
+PMO / risk-register / sheet requests are read or act intents whose domain is
+`smartsheet`; `profiles.ts` sends those to the **pmo** profile. "What did I
+capture about X" is an `assistant` read (personal notes) on `capture`.
 Explicit "update/add this row" parks `update_rows` / `add_rows` until
 `approve pa-x`. After a captured **task**, a high-confidence match to an
 existing row may park `update_rows` only (never inferred `add_rows`). Ambiguous
@@ -570,9 +598,17 @@ These config files change behavior without code:
   `/admin/unmet` are disabled connector candidates; add one only when that
   system has an API. Public web search and page reads use Tavily, not a browser.
 - **`config/agents.json`** — profiles. Per profile: `persona` (system
-  prompt), `tools` (`"*"`, exact names, or `server__*` globs), `route` (task
-  class), and `skills` (runtime workflow names). `default` names the fallback
-  profile.
+  prompt), `tools` (exact names or `server__*` globs; no profile uses `"*"`),
+  `context` (prompt blocks it pays for: `org`, `checkins`,
+  `smartsheet-catalog`; `capture` lists none), `route` (task class), and
+  `skills` (runtime workflow names). `default` names the fallback profile.
+  Profiles: `capture` (tier 1, default), `team` and `pmo` (tier 2, chosen by
+  intent domain), `digest` (scheduled synthesis).
+- **`config/evals/`** — `intent.tier{1,2}.json` and `agent.tier{1,2}.json`.
+  Tier 1 gates `intent-eval.yml`; tier 2 is informational. Run locally with
+  `npm run intent:evaluate -- --tier 1` / `npm run agent:evaluate -- --tier 1`
+  (needs Foundry credentials). `npm run evals:export` pulls recent real
+  requests and their intent plans into `candidates.local.json` for labeling.
 - **`config/skills.json`** — repeatable TaskBrain workflows injected into
   profiles. A skill defines when it applies, required tools, and ordered
   instructions. Skills orchestrate tools; they are not callable tools
@@ -584,7 +620,8 @@ These config files change behavior without code:
   only. Empty `sheets` is valid (search by name). Never put the API token here.
 - **`config/model.routes.json`** — task class → deployment env var
   (`CHEAP_DEPLOYMENT`, `STANDARD_DEPLOYMENT`, `PREMIUM_DEPLOYMENT`), max
-  tokens, temperature, and the triage→agent escalation rule. Context-window
+  tokens, temperature, and the `triage`→`agent` escalation rule (`triage` is
+  the task class the intent interpreter runs on). Context-window
   fitting reads `maxTokens` and optional `contextTokens` from the same file.
 
 ### Environment variables
@@ -778,8 +815,11 @@ cannot self-approve. Keep queries narrow; the two-hop/100-node cap is a
 safety and context-budget boundary, not a paging target.
 
 **Add/adjust an agent profile:** edit `config/agents.json`. Persona = system
-prompt; keep tool allowlists minimal; pick the route by cost (agent for tool
-work, digest only for scheduled synthesis). No code changes.
+prompt; keep tool allowlists minimal; list only the `context` blocks the
+profile needs; pick the route by cost (agent for tool work, digest only for
+scheduled synthesis). A new profile that should be reachable from chat also
+needs a domain in `src/services/intent.ts` (`INTENT_DOMAINS`), a mapping in
+`src/services/profiles.ts`, and tier-2 eval cases. Do not widen `capture`.
 
 **Add/adjust a TaskBrain skill:** edit `config/skills.json`, then attach its
 name to profile `skills` in `config/agents.json`. The Admin Capabilities page
@@ -789,9 +829,13 @@ shows runtime skills separately from agent profiles and callable tools.
 edit `config/model.routes.json` to add task classes / change limits (deploy).
 Check `/admin` token-by-model afterward to confirm the shift.
 
-**Add a native tool:** definition in `src/tools/registry.ts` (`nativeDefs`)
-+ a `dispatch` case. Return strings; throw nothing (errors return as text so
-the model can recover). Log via `logActivity` if the action matters.
+**Add a native tool:** one object in the matching `src/tools/native/<domain>.ts`
+array: `{ definition, effect, reversible, scheduledRead?, enabled?, handler }`.
+Handlers return strings and throw nothing (errors return as text so the model
+can recover); registry-level facts arrive via the `run` argument. Then add the
+name to the profiles that should see it (tier-1 tools go in `capture` only if
+`test/profiles.test.ts` still passes) and an eval case. New domains register in
+`src/tools/native/index.ts`.
 
 **Add a scheduled behavior:** don't add timers — tell the bot to schedule it,
 or insert a `jobs` doc. The orchestrator is the only clock.
@@ -889,9 +933,10 @@ logging already support it. Do not pay this tax early.
 - Key-based Cosmos/Storage auth → migrate to managed identity + RBAC data
   plane once stable.
 - Single Smartsheet service token → per-user OAuth before broad rollout.
-- Triage eval harness: after a few weeks of real captures, sample `activity`
-  triage events, label, and measure cheap-tier accuracy before trusting it
-  further.
+- Grow tier-1 evals from production: run `npm run evals:export`, label the
+  candidates, and move them into `config/evals/*.tier1.json`. Retire the
+  `domain_fallback` keyword regex in `profiles.ts` once the activity log shows
+  the interpreter names domains reliably.
 - Teams package publishing via Graph API in CI (manifest changes are rare;
   manual upload is fine for now).
 - iMessage identity map is static config; a Teams-issued link code flow

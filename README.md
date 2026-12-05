@@ -25,16 +25,17 @@ Cosmos agent-requests
 worker role → requestWorker → processCapture (pipeline.ts)
         │
         ▼
-Intent (CHEAP model tier) — interpret → policy → decide
+Intent (CHEAP model tier) — one plan: disposition + intents, each with a domain
         │
-        ├── task        ──► Microsoft To Do (Graph API)
-        ├── idea/note   ──► Blob (markdown, Obsidian-compatible) + Cosmos (metadata + embedding)
-        ├── question    ──► private brain + shared execution-graph recall
-        ├── action      ──► AGENT LOOP (STANDARD tier) with unified tool registry:
-        │                     native tools (brain, scheduler, execution graph, Tavily web search)
-        │                     + MCP servers from config (Smartsheet PMO first)
+        ├── capture/task   ──► Microsoft To Do (Graph API)
+        ├── capture/idea   ──► Blob (markdown, Obsidian-compatible) + Cosmos (metadata + embedding)
+        ├── read / act     ──► AGENT LOOP (STANDARD tier), profile chosen by domain:
+        │                     assistant → capture (default; notes, memory, meetings, own M365, web)
+        │                     smartsheet → pmo · team → team (org, work, boards, graph)
+        │                     native tools by domain (src/tools/native) + MCP servers from config
         │                     reads in one response run together; writes stay in order
-        └── follow-up   ──► private thread (24 turns, 24h) plus one untrusted summary
+        └── respond        ──► conversation; pronouns resolve against the private thread
+                               (24 turns, 24h) plus one untrusted summary
         ▼
 result stored on the request
         │
@@ -56,8 +57,9 @@ Meeting ingest is a separate Functions timer, not a chat job.
   JSON entry, not code, and only after unmet requests show the org needs it.
   Native `web_search` and public page reads use Tavily, not a browser.
 - **Models = app settings.** `config/model.routes.json` maps task classes
-  (triage/agent/synthesis/digest) to env-var-named Foundry deployments, with
-  cheap→standard escalation on triage parse failure. Retier without redeploying.
+  (`triage` = the cheap intent class, `agent`, `synthesis`, `digest`) to
+  env-var-named Foundry deployments, with cheap→standard escalation on intent
+  parse failure. Retier without redeploying.
 - **Cron from prompts = data.** "Every Friday at 4 summarize open Smartsheet
   risks" → the agent calls schedule_job → a Cosmos document. One orchestrator,
   no dynamic Azure resources, jobs listable/cancellable from chat.
@@ -101,6 +103,7 @@ src/
     requestDeliveryWorker.ts  gateway pump back to the conversation
     router.ts              model routing, budget guard, per-run cost ceiling
     agent.ts               intent (cheap tier) + agentic tool loop (standard)
+    profiles.ts            intent domain → agent profile (tier-2 only by explicit domain)
     promptBudget.ts        fit one run's prompt to the route's context window
     modelCost.ts           list-price USD estimate per model call
     transcription.ts       Azure AI Speech fast transcription
@@ -109,7 +112,9 @@ src/
     graphTasks.ts          Microsoft To Do task creation via Graph
     session.ts             24-turn / 24h private thread, 15-min undo and questions
   tools/
-    registry.ts            unified tool registry (native + MCP) + dispatch
+    registry.ts            aggregator: policy gate, envelopes, MCP merge, dispatch
+    native/<domain>.ts     native tools: notes, jobs, m365, research, smartsheet, team, boards, graph
+    types.ts               ToolContext, NativeTool, ToolRun
     validateArgs.ts        native tool arguments checked against their schema
     mcpClient.ts           MCP Streamable HTTP client, config-driven discovery
     webResearch.ts         native Tavily search + public page extract
@@ -122,6 +127,8 @@ src/
     validation.ts          relationship, visibility, cycle, and size guards
   admin/client/graph.ts     bundled Cytoscape execution graph UI
 config/
+  agents.json              profiles: capture (tier 1), team + pmo (tier 2), digest
+  evals/                   intent + agent eval fixtures; tier 1 gates, tier 2 informs
   mcp.servers.json         external integrations (Smartsheet)
   model.routes.json        model tiers per task class
 infra/main.bicep           all Azure resources (incl. jobs container)
@@ -218,9 +225,11 @@ people without guessing.
 
 ## Agent topology: profiles now, multi-agent later
 
-`config/agents.json` defines agents as data: persona + tool allowlist + model
-route. `capture` (default), `pmo` (Smartsheet specialist), `digest`
+`config/agents.json` defines agents as data: persona + tool allowlist + context
+blocks + model route. `capture` (tier 1, default), `team` and `pmo` (tier 2,
+reached only when the intent interpreter names their domain), and `digest`
 (scheduled synthesis) ship today, all served by one agent loop in one process.
+Tier 1 is the product held to an excellent standard; tier 2 never widens it.
 The seam is deliberate: if scale ever justifies true multi-agent (parallel
 specialists, queue-based handoff), each profile lifts out to its own worker
 unchanged — the definition format, tool registry, and activity log already
@@ -232,14 +241,13 @@ speak per-agent. Don't pay the coordination tax before the workload demands it.
   captures can proceed immediately. Shared, destructive, scheduled, costly, or
   broad operations—native or MCP—park as an immutable action preview (1h);
   Teams renders Approve/Deny actions and text channels accept
-  `approve <id>` / `deny <id>`.
-  New deployments begin in measured shadow mode; repository variables stage
-  policy and clarification enforcement after mismatch review.
+  `approve <id>` / `deny <id>`. The policy runs on every tool call; it is not
+  a flag.
 - **Alerts.** Conversation references are stored per user, so the system can
   proactively message anyone: job owners get failure alerts, and
   ADMIN_AAD_OBJECT_ID gets admin alerts (budget trips, exhausted retries).
 - **Budget guard.** DAILY_TOKEN_BUDGET caps the day's tokens; past it, all
-  non-triage calls downgrade to the cheap tier until midnight UTC, with a
+  calls outside the cheap `triage` class downgrade to the cheap tier until midnight UTC, with a
   one-time admin alert. Counter is rebuilt from the activity log every 5 min,
   so restarts/scale-out don't reset it. A single run also stops past
   `RUN_COST_CEILING_USD` (default $2), using the list prices in
