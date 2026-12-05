@@ -245,6 +245,8 @@ SCHEDULER — jobs-as-data
 | `src/services/alerts.ts` | proactive alerts to users and admin |
 | `src/services/activityLog.ts` | event spine: captures, intent plans, tool/model calls (tokens, USD, trace id), webhooks, job runs, errors |
 | `src/admin/dashboard.ts` | sectioned `/admin` portal + authenticated execution graph JSON API |
+| `src/admin/access.ts` | the one admin access gate: Easy Auth principal, Admin/Reader roles, `authEnforced()` (on when `WEBSITE_INSTANCE_ID` is set) |
+| `src/services/question.ts` | one-question rule and the clarification continuation (a reply to a clarifying question runs as a read) |
 | `src/admin/markup.ts` | admin HTML shell, sidebar, shared CSS |
 | `src/admin/client/graph.ts` | bundled Cytoscape execution map, filters, editor, and proposal review |
 | `src/graph/` | graph types, validation, Cosmos repository/traversal, source projection |
@@ -564,7 +566,7 @@ genuinely separate requests, records explicitness and confidence, and assigns
 `proceed`, `clarify`, `help`, or `refuse` before execution. Invalid output fails
 closed to clarification. Clear reversible personal captures proceed; shared,
 destructive, scheduled, costly, or broad operations are parked with a preview
-for approval. An explicit evaluation — what do you think, is this sound, pressure-test, poke holes — is a read on the capture profile and uses the thoughtful-judgment skill. A bare “we should” is not that read. Filing an idea with no evaluation ask stays a quiet capture. Read requests go to the tool-capable agent with a read-only
+for approval. An explicit evaluation — what do you think, is this sound, pressure-test, poke holes — is a read on the capture profile and uses the thoughtful-judgment skill. A bare “we should” is not that read. Filing an idea with no evaluation ask stays a quiet capture. A reply that answers an earlier clarifying question runs as a read (it can use read tools, never writes) and never asks a second question. A request with no domain runs on the capture profile and is logged as `domain_missing` in the activity log. Read requests go to the tool-capable agent with a read-only
 envelope; the model chooses among the user guide, live calendar, meeting summaries, memory,
 execution graph, org, and PMO tools from their capability descriptions rather
 than from phrase-specific routing. Clarification before an uncertain mutation
