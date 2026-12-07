@@ -17,8 +17,6 @@ import {
   type OperationMetadata,
 } from "../services/intent";
 import { channelPolicy } from "../channels/types";
-import { listOrgDirectory } from "../org/store";
-import { resolvePerson } from "../org/resolve";
 import { setPendingClarification } from "../services/session";
 import { guardedMutation, isUnknownMutation } from "../services/runFence";
 import { latestToolTrace, recordToolTrace } from "../services/savedSkills";
@@ -94,22 +92,16 @@ export async function dispatch(
     if (ctx.allowedTools && !ctx.allowedTools.includes(name)) {
       return presentToolResult(
         ctx,
-        `NOT_ALLOWED: ${name} is outside this job's approved tool envelope.`
+        failed(ctx, `NOT_ALLOWED: ${name} is outside this job's approved tool envelope.`)
       );
     }
     if (name.startsWith("browser__")) {
       return "Public pages are read with read_public_page. TaskBrain does not drive a browser.";
     }
-    if (name === "schedule_job" && !Array.isArray(args.allowedTools)) {
-      args = {
-        ...args,
-        allowedTools: await scheduledReadToolEnvelope(),
-      };
-    }
     const native = isMcpTool(name) ? undefined : nativeToolsByName.get(name);
     if (native) {
       const invalid = validateToolArgs(native.definition.function.parameters, args);
-      if (invalid) return `INVALID_ARGUMENTS: ${invalid}.`;
+      if (invalid) return failed(ctx, `INVALID_ARGUMENTS: ${invalid}.`);
     }
     const operation = operationMetadata(name);
     if (name === "retain_memory" && String(args.bank ?? "user") === "org") {
@@ -128,9 +120,16 @@ export async function dispatch(
           allowActions: false,
         }),
       } satisfies AuthorizationContext);
+    const run: ToolRun = {
+      authorization,
+      operationMetadata,
+      scheduledReadToolEnvelope,
+      scheduledActionToolEnvelope,
+    };
     if (!options.approved) {
       const policy = evaluateOperation(operation, authorization);
       let approvalId: string | undefined;
+      let preview: Record<string, unknown> | undefined;
       const logPolicy = () => {
         void logActivity({
           type: "policy",
@@ -152,6 +151,15 @@ export async function dispatch(
         });
       };
       if (policy.decision === "approve") {
+        if (native?.prepareApproval) {
+          const prepared = await native.prepareApproval(ctx, args, run);
+          if (typeof prepared === "string") {
+            logPolicy();
+            return prepared;
+          }
+          args = prepared.args;
+          preview = prepared.preview;
+        }
         approvalId = await parkAction(ctx.userId, name, args, {
           effect: operation.effect,
           reason: policy.reason,
@@ -183,27 +191,21 @@ export async function dispatch(
           createdAt: new Date().toISOString(),
         });
         ctx.askedQuestion = question;
-        return `CLARIFY: ${question}`;
+        return failed(ctx, `CLARIFY: ${question}`);
       }
-      if (policy.decision === "deny") return `NOT_ALLOWED: ${policy.reason}`;
+      if (policy.decision === "deny") return failed(ctx, `NOT_ALLOWED: ${policy.reason}`);
       if (policy.decision === "approve" && approvalId) {
         const message =
-          approvalMessage(approvalId, name, await previewArgs(name, args)) + ` Reason: ${policy.reason}`;
+          approvalMessage(approvalId, name, preview ?? args) + ` Reason: ${policy.reason}`;
         ctx.pendingApprovalMessages = [...(ctx.pendingApprovalMessages ?? []), message];
         return message;
       }
     }
-    const run: ToolRun = {
-      authorization,
-      operationMetadata,
-      scheduledReadToolEnvelope,
-      scheduledActionToolEnvelope,
-    };
     const perform = async (): Promise<string> => {
       ctx.toolTrace = ctx.toolTrace ?? [];
       if (name !== "save_skill") ctx.toolTrace.push(name);
       if (isMcpTool(name)) return await callMcpTool(name, args);
-      if (!native) return `Unknown tool: ${name}`;
+      if (!native) return failed(ctx, `Unknown tool: ${name}`);
       return await native.handler(ctx, args, run);
     };
     if (operation.effect === "read") return perform();
@@ -255,31 +257,13 @@ export async function executeApprovedAction(
     ledger: extras.ledger,
   };
   const result = await dispatch(ctx, action.tool, action.args, { approved: true });
-  // A Microsoft sign-in gap is rewritten into a friendly reply that no longer
-  // looks like a failure; the context flag is the reliable signal.
+  // A sign-in gap is rewritten into a friendly reply that no longer looks like a failure.
   if (ctx.unmetReply) throw new Error(ctx.unmetReply);
+  if (ctx.toolFailure) throw new Error(ctx.toolFailure);
   return result;
 }
 
-/**
- * Preview lines for tools whose raw args are not readable (ids, aliases).
- * Falls back to the generic key/value preview when nothing better is known.
- */
-async function previewArgs(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  if (name !== "assign_work") return args;
-  const owner = String(args.owner ?? "");
-  let assignee = owner;
-  try {
-    const dir = await listOrgDirectory();
-    assignee = resolvePerson(dir.people, { ownerId: owner, ownerName: owner })?.displayName ?? owner;
-  } catch {
-    /* preview falls back to the name as typed */
-  }
-  return {
-    "assign to": assignee,
-    work: args.title,
-    due: args.due ? String(args.due).slice(0, 10) : "none",
-    ...(args.effort ? { effort: args.effort } : {}),
-    ...(args.detail ? { detail: args.detail } : {}),
-  };
+function failed(ctx: ToolContext, message: string): string {
+  ctx.toolFailure = message;
+  return message;
 }

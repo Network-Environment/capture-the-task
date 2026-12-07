@@ -10,6 +10,7 @@ import {
 export async function presentToolResult(ctx: ToolContext, result: string): Promise<string> {
   const gap = classifyCapabilityBoundary(result);
   if (!gap) return result;
+  ctx.toolFailure = ctx.toolFailure ?? result;
   return recordCapabilityGap(ctx, gap);
 }
 
@@ -28,8 +29,10 @@ export async function withGraph(
 
 export function graphToolFailure(ctx: ToolContext, err: unknown, prefix: string): Promise<string> {
   const message = err instanceof Error ? err.message : String(err);
+  const failure = `${prefix}: ${message}`;
+  ctx.toolFailure = failure;
   if (isGraphSignInFailure(message)) return presentToolResult(ctx, GRAPH_SIGN_IN_REQUIRED);
-  return Promise.resolve(`${prefix}: ${message}`);
+  return Promise.resolve(failure);
 }
 
 export function parseEffort(value: unknown): 1 | 2 | 3 | 5 | 8 | undefined {

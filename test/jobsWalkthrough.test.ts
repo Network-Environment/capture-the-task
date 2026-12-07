@@ -49,15 +49,60 @@ describe("cancel a job by description", () => {
     assert.deepEqual(resolveJob([friday, standup], "the weekly budget"), { none: true });
   });
 
+  it("never picks a job whose cron day conflicts with the weekday asked for", () => {
+    const weekly = job("job-w", "Weekly risk digest", "0 8 * * MON", "Send me open risks");
+    const wrapUp = job("job-f", "Friday wrap-up", "0 16 * * 5", "Summarize the week");
+    const match = resolveJob([weekly, wrapUp], "the Friday risk digest");
+    assert.ok("candidates" in match);
+    assert.deepEqual(match.candidates.map((j) => j.id), ["job-f"]);
+    const weekdays = job("job-d", "Risk digest", "0 8 * * MON-FRI");
+    assert.deepEqual(resolveJob([weekdays], "Saturday risk digest"), { none: true });
+    assert.deepEqual(resolveJob([weekdays], "Thursday risk digest"), { job: weekdays });
+  });
+
+  it("returns candidates when only the prompt matches", () => {
+    const digest = job("job-9", "Daily digest", "0 9 * * *", "Remind me about standup and open risks");
+    const match = resolveJob([digest], "cancel the standup reminder");
+    assert.ok("candidates" in match);
+    assert.deepEqual(match.candidates.map((j) => j.id), ["job-9"]);
+  });
+
   it("cancels the unique match and nothing when ambiguous", async () => {
     const deleted: string[] = [];
     useCosmosContainerForTests(jobsCosmos([friday, monday, standup], deleted));
     const ambiguous = await cancelJob("user-jobs", "the risk digests");
-    assert.match(ambiguous, /cancelled nothing/);
-    assert.match(ambiguous, /job-1/);
-    assert.match(ambiguous, /job-2/);
+    assert.equal(ambiguous.cancelled, undefined);
+    assert.match(ambiguous.message, /cancelled nothing/);
+    assert.match(ambiguous.message, /job-1, 0 16 \* \* 5/);
+    assert.match(ambiguous.message, /job-2/);
     assert.deepEqual(deleted, []);
-    assert.equal(await cancelJob("user-jobs", "Cancel the Friday risk digest"), 'Cancelled "Risk digest".');
+    assert.equal((await cancelJob("user-jobs", "Cancel the Friday risk digest")).message, 'Cancelled "Risk digest".');
+    assert.deepEqual(deleted, ["job-1"]);
+  });
+
+  it("resolves the job before parking so the approver sees which one, then cancels by exact id", async () => {
+    const tool = jobsTools.find((t) => t.definition.function.name === "cancel_job");
+    assert.ok(tool?.prepareApproval);
+    const deleted: string[] = [];
+    useCosmosContainerForTests(jobsCosmos([friday, monday, standup], deleted));
+    const run = {} as never;
+    const prepared = await tool.prepareApproval({ userId: "user-jobs" }, { idOrName: "the Friday risk digest" }, run);
+    assert.ok(typeof prepared !== "string");
+    assert.deepEqual(prepared.args, { idOrName: "job-1", id: "job-1", name: "Risk digest" });
+    assert.equal(prepared.preview?.cancel, "Risk digest");
+    assert.equal(prepared.preview?.schedule, "0 16 * * 5");
+
+    const ambiguous = await tool.prepareApproval({ userId: "user-jobs" }, { idOrName: "risk digest" }, run);
+    assert.equal(typeof ambiguous, "string");
+    assert.match(String(ambiguous), /cancelled nothing/);
+
+    const ctx = { userId: "user-jobs" } as { userId: string; toolFailure?: string };
+    assert.equal(await tool.handler(ctx, prepared.args, run), 'Cancelled "Risk digest".');
+    assert.deepEqual(deleted, ["job-1"]);
+    assert.equal(ctx.toolFailure, undefined);
+    const gone = await tool.handler(ctx, { idOrName: "job-404", id: "job-404" }, run);
+    assert.match(gone, /^No job matching "job-404"/);
+    assert.equal(ctx.toolFailure, gone);
     assert.deepEqual(deleted, ["job-1"]);
   });
 
@@ -91,5 +136,11 @@ describe("scheduled job delivery and tools", () => {
     assert.deepEqual(tools, ["recall_notes", "list_jobs", "smartsheet__get_sheet", "smartsheet__list_sheets"]);
     assert.ok(!tools.includes("smartsheet__update_rows"));
     assert.deepEqual(await jobAllowedTools({}, envelope), await envelope());
+  });
+
+  it("leaves a snapshot that already has Smartsheet reads exactly as approved", async () => {
+    const envelope = async () => ["recall_notes", "smartsheet__get_sheet", "smartsheet__list_sheets"];
+    const approved = ["recall_notes", "smartsheet__get_sheet"];
+    assert.deepEqual(await jobAllowedTools({ allowedTools: approved }, envelope), approved);
   });
 });

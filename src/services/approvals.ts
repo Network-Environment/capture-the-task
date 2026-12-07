@@ -13,6 +13,7 @@ import { loadConfig } from "../config";
 import { randomUUID } from "node:crypto";
 import { isGraphSignInFailure } from "./capabilityGap";
 import { cosmosContainer } from "./cosmos";
+import { isPreconditionConflict } from "./requestQueue";
 import {
   evaluateOperation,
   type AuthorizationContext,
@@ -66,11 +67,34 @@ export function parseApprovalCommand(
 }
 
 /**
- * Tools report most failures as plain text, not exceptions. Recognize only the
- * known failure shapes so a normal result is never mistaken for one.
+ * Fallback for executors that only return text; registry dispatch also sets a
+ * structured failure flag. Recognize only the known failure shapes so a normal
+ * result is never mistaken for one.
  */
-const TOOL_FAILURE =
-  /^(?:NOT_ALLOWED:|INVALID_ARGUMENTS:|CLARIFY:|Unknown tool:|Tool \S+ failed|Execution failed|No job matching|No matching open work item|No org person matching|Work item not found|Owner is no longer in the org|Meeting intelligence is limited)/;
+const TOOL_FAILURE = new RegExp(
+  "^(?:" +
+    [
+      "NOT_ALLOWED:",
+      "INVALID_ARGUMENTS:",
+      "CLARIFY:",
+      "Unknown tool:",
+      "Tool \\S+ failed",
+      "Execution failed",
+      "(?:Microsoft 365|Outlook calendar|Graph) [^\\n]*?failed:",
+      "No job matching",
+      "More than one job matches",
+      "No matching open work item",
+      "No org person matching",
+      "Several org teams match",
+      "Work item not found",
+      "Owner is no longer in the org",
+      "Meeting intelligence is limited",
+      "Could not find the requester's own email address",
+      "send_mail needs either draftId",
+      "A draft needs one recipient",
+    ].join("|") +
+    ")"
+);
 
 export function toolFailureReason(result: string): string | undefined {
   const text = result.trim();
@@ -174,10 +198,17 @@ export async function handleApprovalCommand(
   let failed = false;
   try {
     const executing = { ...action, status: "executing" as const, ttl: 3600 };
-    const claimed = await pending().item(id, userId).replace(executing, {
-      accessCondition: { type: "IfMatch", condition: action._etag ?? "" },
-    });
-    const claimedAction = claimed.resource as PendingAction | undefined;
+    let claimedAction: PendingAction | undefined;
+    try {
+      const claimed = await pending().item(id, userId).replace(executing, {
+        accessCondition: { type: "IfMatch", condition: action._etag ?? "" },
+      });
+      claimedAction = claimed.resource as PendingAction | undefined;
+    } catch (err) {
+      // Another approve won the etag race and owns the executing state.
+      if (isPreconditionConflict(err)) return "That approval is already being processed.";
+      throw err;
+    }
     if (!claimedAction) throw new Error("Could not claim pending action.");
     result = await execute(claimedAction, currentAuthorization);
     const failure = toolFailureReason(result);
@@ -186,7 +217,10 @@ export async function handleApprovalCommand(
       ...claimedAction,
       status: "approved",
       ttl: 604800,
-    }).catch(() => { /* the action ran; the executing state still blocks a rerun */ });
+    }).catch((err) => {
+      // The action ran; the executing state still blocks a rerun.
+      console.error(`[approvals] final status write failed for ${id}:`, err);
+    });
   } catch (err) {
     failed = true;
     try {

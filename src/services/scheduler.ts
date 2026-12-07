@@ -77,45 +77,73 @@ function tokens(text: string): string[] {
   return text
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((t) => t && !FILLER.has(t))
+    .filter((t) => t.length > 1 && !FILLER.has(t))
     .map((t) => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t));
 }
 
-/** Weekday word for a cron's day-of-week field, so "the Friday digest" can match "0 16 * * 5". */
+function dayIndex(value: string): number | undefined {
+  const text = value.trim().toLowerCase();
+  const digits = text.match(/^\d+/)?.[0];
+  if (digits) return Number(digits) % 7;
+  if (text.length < 3) return undefined;
+  const idx = DAYS.findIndex((day) => day.startsWith(text.slice(0, 3)));
+  return idx >= 0 ? idx : undefined;
+}
+
+/** Weekday words for a cron's day-of-week field (5, FRI, 1-5, MON-FRI, 1,3); empty means any day. */
 function cronDays(cron?: string): string[] {
   const dow = cron?.trim().split(/\s+/)[4];
-  if (!dow || dow === "*") return [];
+  if (!dow || dow === "*" || dow === "?") return [];
   const names = new Set<string>();
   for (const part of dow.split(",")) {
-    const [from, to = from] = part.split("-");
-    const a = Number(from);
-    const b = Number(to);
-    if (Number.isInteger(a) && Number.isInteger(b)) {
-      for (let d = a; d <= Math.max(a, b); d++) names.add(DAYS[d % 7]);
-    } else {
-      const idx = DAYS.findIndex((day) => day.startsWith(part.toLowerCase()));
-      if (idx >= 0) names.add(DAYS[idx]);
+    const [range] = part.split("/");
+    if (range === "*") return [];
+    const [from, to = from] = range.split("-");
+    const a = dayIndex(from);
+    const b = dayIndex(to);
+    if (a === undefined || b === undefined) return [];
+    for (let d = a, steps = 0; steps < 7; d = (d + 1) % 7, steps++) {
+      names.add(DAYS[d]);
+      if (d === b) break;
     }
   }
   return [...names];
 }
 
-/** Weighted token overlap; zero unless more than half the query words hit, since a cancel is destructive. */
-function matchScore(job: Job, query: string[]): number {
+interface JobScore {
+  job: Job;
+  score: number;
+  nameHits: number;
+  hits: number;
+}
+
+function scoreJob(job: Job, words: Set<string>): JobScore {
   const name = new Set(tokens(job.name));
   const days = new Set(cronDays(job.cron));
   const prompt = new Set(tokens(job.prompt ?? ""));
-  const words = new Set(query);
   let score = 0;
   let hits = 0;
+  let nameHits = 0;
   for (const t of words) {
     const weight = name.has(t) ? 3 : days.has(t) ? 2 : prompt.has(t) ? 1 : 0;
+    if (weight === 3) nameHits++;
     if (weight) hits++;
     score += weight;
   }
-  return hits * 2 > words.size ? score : 0;
+  return { job, score, nameHits, hits };
 }
 
+/** A weekday in the description that the cron never runs on rules the job out. */
+function conflictsWithDays(job: Job, askedDays: string[]): boolean {
+  if (!askedDays.length) return false;
+  const days = cronDays(job.cron);
+  return days.length > 0 && !askedDays.some((day) => days.includes(day));
+}
+
+/**
+ * Cancel is destructive, so a description auto-selects only when it hits the job's
+ * name and most of its words match; prompt-only or weak matches come back as candidates.
+ */
 export function resolveJob(
   all: Job[],
   idOrName: string
@@ -124,25 +152,56 @@ export function resolveJob(
   const exact = all.filter((j) => j.id.toLowerCase() === q || j.name.trim().toLowerCase() === q);
   if (exact.length === 1) return { job: exact[0] };
   if (exact.length > 1) return { candidates: exact };
-  const query = tokens(idOrName);
+  const words = new Set(tokens(idOrName));
+  if (!words.size) return { none: true };
+  const askedDays = [...words].filter((t) => DAYS.includes(t));
   const scored = all
-    .map((job) => ({ job, score: query.length ? matchScore(job, query) : 0 }))
+    .filter((job) => !conflictsWithDays(job, askedDays))
+    .map((job) => scoreJob(job, words))
     .filter((row) => row.score > 0)
     .sort((a, b) => b.score - a.score);
   if (!scored.length) return { none: true };
-  if (scored.length === 1 || scored[0].score > scored[1].score) return { job: scored[0].job };
-  return { candidates: scored.filter((row) => row.score === scored[0].score).map((row) => row.job) };
+  const confident = scored.filter((row) => row.nameHits > 0 && row.hits * 2 > words.size);
+  if (!confident.length) return { candidates: scored.map((row) => row.job) };
+  if (confident.length === 1 || confident[0].score > confident[1].score) return { job: confident[0].job };
+  return { candidates: confident.filter((row) => row.score === confident[0].score).map((row) => row.job) };
 }
 
-export async function cancelJob(userId: string, idOrName: string): Promise<string> {
-  const match = resolveJob(await listJobs(userId), idOrName);
+export function jobSchedule(job: Job): string {
+  return job.cron ?? (job.runOnce ? `once at ${job.runOnce}` : "one-off");
+}
+
+/** Model-facing reply when a description does not resolve to exactly one job. */
+export function unresolvedJobMessage(
+  idOrName: string,
+  match: { candidates: Job[] } | { none: true }
+): string {
   if ("none" in match) return `No job matching "${idOrName}".`;
-  if ("candidates" in match) {
-    const lines = match.candidates.map((j) => `- ${j.name} (${j.id})`).join("\n");
-    return `More than one job matches "${idOrName}", so I cancelled nothing. Which one?\n${lines}`;
+  const lines = match.candidates.map((j) => `- ${j.name} (${j.id}, ${jobSchedule(j)})`).join("\n");
+  if (match.candidates.length === 1) {
+    return `No job matching "${idOrName}" clearly, so I cancelled nothing. Is it this one? Pass its exact id.\n${lines}`;
   }
+  return `More than one job matches "${idOrName}", so I cancelled nothing. Which one? Pass its exact id.\n${lines}`;
+}
+
+export interface CancelOutcome {
+  cancelled?: Job;
+  message: string;
+}
+
+export async function cancelJob(userId: string, idOrName: string): Promise<CancelOutcome> {
+  const match = resolveJob(await listJobs(userId), idOrName);
+  if (!("job" in match)) return { message: unresolvedJobMessage(idOrName, match) };
   await jobs().item(match.job.id, userId).delete();
-  return `Cancelled "${match.job.name}".`;
+  return { cancelled: match.job, message: `Cancelled "${match.job.name}".` };
+}
+
+/** Exact-id cancel for an approved action; never falls back to description matching. */
+export async function cancelJobById(userId: string, id: string): Promise<CancelOutcome> {
+  const job = (await listJobs(userId)).find((j) => j.id === id);
+  if (!job) return { message: `No job matching "${id}"; it may already be cancelled.` };
+  await jobs().item(job.id, userId).delete();
+  return { cancelled: job, message: `Cancelled "${job.name}".` };
 }
 
 /** Poller queries: due, enabled jobs across all users. */

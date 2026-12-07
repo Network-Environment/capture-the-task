@@ -58,6 +58,11 @@ export interface ToolContext {
   questionAlreadyAsked?: boolean;
   /** The interpreter marked this read as an explicit evaluation; judgment reads are required first. */
   evaluationRequested?: boolean;
+  /**
+   * Set when a tool call failed, whatever its text says. Never cleared: parallel calls share a
+   * live turn's context, so only single-call contexts (approved actions) can rely on it.
+   */
+  toolFailure?: string;
 }
 
 /** Registry-level facts a handler may need; passed in so domain modules never import the registry. */
@@ -82,5 +87,16 @@ export interface NativeTool {
   scheduledRead?: boolean;
   /** Feature gate; absent means always offered. */
   enabled?: () => boolean;
+  /**
+   * Runs before a call is parked for approval. Returns the args to park (and an optional
+   * readable preview), or a message for the model when nothing should be parked.
+   */
+  prepareApproval?: PrepareApproval;
   handler: ToolHandler;
 }
+
+export type PrepareApproval = (
+  ctx: ToolContext,
+  args: Record<string, unknown>,
+  run: ToolRun
+) => Promise<{ args: Record<string, unknown>; preview?: Record<string, unknown> } | string>;

@@ -1,6 +1,14 @@
 /** Scheduled jobs, long outcomes, and saved skills. */
 import type { NativeTool } from "../types";
-import { scheduleJob, listJobs, cancelJob } from "../../services/scheduler";
+import {
+  cancelJob,
+  cancelJobById,
+  jobSchedule,
+  listJobs,
+  resolveJob,
+  scheduleJob,
+  unresolvedJobMessage,
+} from "../../services/scheduler";
 import { continueOutcome, listOutcomes, parseOutcomeSteps, knownProfiles, startOutcome } from "../../work/outcomes";
 import { latestToolTrace, saveUserSkill } from "../../services/savedSkills";
 
@@ -40,6 +48,12 @@ export const jobsTools: NativeTool[] = [
         },
       },
     },
+    // The approver approves the read envelope as it stands now, not whatever exists at execution.
+    prepareApproval: async (_ctx, args, run) => ({
+      args: Array.isArray(args.allowedTools)
+        ? args
+        : { ...args, allowedTools: await run.scheduledReadToolEnvelope() },
+    }),
     handler: async (ctx, args, run) => {
       const actionTools = run.scheduledActionToolEnvelope(args.actionTools);
       const readTools = Array.isArray(args.allowedTools)
@@ -97,8 +111,22 @@ export const jobsTools: NativeTool[] = [
         },
       },
     },
+    prepareApproval: async (ctx, args) => {
+      const idOrName = String(args.idOrName);
+      const match = resolveJob(await listJobs(ctx.userId), idOrName);
+      if (!("job" in match)) return unresolvedJobMessage(idOrName, match);
+      const { job } = match;
+      return {
+        args: { idOrName: job.id, id: job.id, name: job.name },
+        preview: { cancel: job.name, id: job.id, schedule: jobSchedule(job) },
+      };
+    },
     handler: async (ctx, args) => {
-      return await cancelJob(ctx.userId, String(args.idOrName));
+      const outcome = args.id
+        ? await cancelJobById(ctx.userId, String(args.id))
+        : await cancelJob(ctx.userId, String(args.idOrName));
+      if (!outcome.cancelled) ctx.toolFailure = outcome.message;
+      return outcome.message;
     },
   },
   {

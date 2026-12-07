@@ -210,9 +210,23 @@ describe("capability gaps", () => {
     assert.equal(isGraphSignInFailure("Microsoft 365 lookup failed: user not signed in to Graph"), true);
     assert.equal(isGraphSignInFailure("Outlook calendar lookup failed: user not signed in to Graph"), true);
     assert.equal(isGraphSignInFailure(GRAPH_SIGN_IN_REQUIRED), true);
+    assert.equal(isGraphSignInFailure("Tool search_my_mail failed: Graph mail 401: Unauthorized"), true);
+    assert.equal(isGraphSignInFailure("Graph error: Access token has expired"), true);
     const gap = classifyCapabilityBoundary("Microsoft 365 lookup failed: user not signed in to Graph");
     assert.equal(gap?.capability, "use your Microsoft 365 account");
     assert.match(gap?.alternative ?? "", /sign in once in Teams/);
+  });
+
+  it("does not mistake a successful result that quotes a token error for a sign-in failure", () => {
+    for (const result of [
+      "2 messages:\n- IT notice: Access token has expired on the VPN portal",
+      "Found notes.txt: the log says InvalidAuthenticationToken at 9:02",
+      "Meeting notes: user not signed in to Graph was the blocker",
+      "Microsoft 365 lookup failed: Graph mail 403: ErrorAccessDenied",
+    ]) {
+      assert.equal(isGraphSignInFailure(result), false, result);
+      assert.equal(classifyCapabilityBoundary(result), undefined, result);
+    }
   });
 
   it("handbook points operators at unmet asks and keeps policy refusals as codes", () => {

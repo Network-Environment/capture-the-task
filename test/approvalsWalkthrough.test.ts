@@ -104,7 +104,7 @@ describe("assigning work waits for approval", () => {
   it("classifies assignment and nudges as shared writes and tells the model to assess first", () => {
     assert.equal(operationMetadata("assign_work").effect, "shared_write");
     assert.equal(operationMetadata("nudge_work").effect, "shared_write");
-    assert.equal(operationMetadata("complete_work").effect, "shared_write");
+    assert.equal(operationMetadata("complete_work").effect, "personal_write");
     const description = nativeToolCatalog().find((t) => t.name === "assign_work")?.description ?? "";
     assert.match(description, /assess_assignment first/);
     assert.match(description, /fit and capacity summary in your reply/);
@@ -126,6 +126,36 @@ describe("assigning work waits for approval", () => {
     assert.ok(preview.includes(turn.pendingApprovals![0]));
     assert.equal(turn.pendingApprovalMessages?.[0], preview);
     assert.equal(written.filter((name) => name === "work").length, before, "no work written before approval");
+  });
+});
+
+describe("cancel_job resolves the job before parking", () => {
+  before(() => {
+    const job = (id: string, name: string, cron: string) => ({
+      id, userId: OPERATOR, name, cron, prompt: "", nextRun: "2026-12-11T22:00:00.000Z", enabled: true,
+    });
+    docs.set(`jobs::${OPERATOR}::job-w`, job("job-w", "Weekly risk digest", "0 8 * * 1"));
+    docs.set(`jobs::${OPERATOR}::job-f`, job("job-f", "Friday wrap-up", "0 16 * * 5"));
+  });
+
+  it("parks a preview that names the job and stores its exact id", async () => {
+    const turn = ctx();
+    const preview = await dispatch(turn, "cancel_job", { idOrName: "the weekly risk digest" });
+    assert.match(preview, /approve pa-[a-f0-9]{32}/);
+    assert.match(preview, /cancel: Weekly risk digest/);
+    assert.match(preview, /id: job-w/);
+    const parked = docs.get(`pending::${OPERATOR}::${turn.pendingApprovals![0]}`) as PendingAction;
+    assert.deepEqual(parked.args, { idOrName: "job-w", id: "job-w", name: "Weekly risk digest" });
+  });
+
+  it("returns candidates without parking when the description conflicts or is weak", async () => {
+    const turn = ctx();
+    const reply = await dispatch(turn, "cancel_job", { idOrName: "the Friday risk digest" });
+    assert.doesNotMatch(reply, /approve pa-/);
+    assert.match(reply, /cancelled nothing/);
+    assert.match(reply, /Friday wrap-up \(job-f, 0 16 \* \* 5\)/);
+    assert.doesNotMatch(reply, /job-w/);
+    assert.equal(turn.pendingApprovals, undefined);
   });
 });
 
@@ -177,6 +207,13 @@ describe("approval commands", () => {
       "No matching open work item.",
       'No org person matching "Zed". Add them on /admin/org first.',
       "Microsoft 365 sign-in is required.",
+      "Microsoft 365 lookup failed: Graph mail 403: ErrorAccessDenied",
+      "Outlook calendar lookup failed: Graph calendar 500: boom",
+      'More than one job matches "digest", so I cancelled nothing.',
+      'Several org teams match "Ops": Ops East, Ops West. Say which one.',
+      "Could not find the requester's own email address.",
+      "send_mail needs either draftId, or to, subject, and body.",
+      "A draft needs one recipient email address.",
     ]) {
       assert.ok(toolFailureReason(text), text);
     }
@@ -184,6 +221,8 @@ describe("approval commands", () => {
       "Assigned work-1 to Kevin Moore: Ship it. Destinations: teams.",
       'Cancelled "Weekly digest".',
       "Completed work-1: No matching open work item for lunch",
+      "3 messages:\n- From IT: Access token has expired for the VPN portal, rotate it.",
+      "Found file notes.txt: InvalidAuthenticationToken appears in the log",
     ]) {
       assert.equal(toolFailureReason(text), undefined, text);
     }
@@ -241,6 +280,67 @@ describe("approval commands", () => {
     } finally {
       useCosmosContainerForTests(base);
     }
+  });
+
+  it("tells a duplicate approve the action is already being processed without marking it failed", async () => {
+    const id = await parkAction(OPERATOR, "cancel_job", {}, { authorization: auth(), effect: "shared_write" });
+    const base = fakeCosmos();
+    useCosmosContainerForTests(((name: string) => {
+      const container = base(name);
+      return {
+        ...container,
+        item(itemId: string, pk: string) {
+          const item = container.item(itemId, pk);
+          return {
+            read: item.read,
+            async replace(doc: Record<string, unknown>) {
+              if (doc.status === "executing") {
+                throw Object.assign(new Error("Operation failed: precondition is not met"), { code: 412 });
+              }
+              return item.replace(doc as never);
+            },
+          };
+        },
+      };
+    }) as unknown as (name: string) => Container);
+    let ran = false;
+    try {
+      const reply = await handleApprovalCommand(OPERATOR, `approve ${id}`, auth().channel, async () => {
+        ran = true;
+        return "done";
+      });
+      assert.equal(reply, "That approval is already being processed.");
+      assert.equal(ran, false);
+      assert.equal((docs.get(`pending::${OPERATOR}::${id}`) as PendingAction).status, "pending");
+    } finally {
+      useCosmosContainerForTests(base);
+    }
+  });
+
+  it("fails an approved tool on the structured failure flag, not its text", async () => {
+    const id = await parkAction(OPERATOR, "search_my_calendar", { attendee: "Joe" }, {
+      authorization: auth(),
+      effect: "shared_write",
+    });
+    const action = docs.get(`pending::${OPERATOR}::${id}`) as PendingAction;
+    await assert.rejects(
+      executeApprovedAction(action, auth(), {
+        channel: "teams",
+        getGraphToken: async () => {
+          throw new Error("Graph calendar 403: ErrorAccessDenied");
+        },
+      }),
+      /^Error: Outlook calendar lookup failed: Graph calendar 403/
+    );
+  });
+
+  it("fails a legacy 403 lookup result returned as text", async () => {
+    const failure = "Microsoft 365 lookup failed: Graph mail 403: ErrorAccessDenied";
+    const id = await parkAction(OPERATOR, "search_my_mail", {}, { authorization: auth(), effect: "shared_write" });
+    const reply = await handleApprovalCommand(OPERATOR, `approve ${id}`, auth().channel, async () => failure);
+    assert.match(reply ?? "", /did not complete/);
+    assert.ok((reply ?? "").includes(failure));
+    assert.equal((docs.get(`pending::${OPERATOR}::${id}`) as PendingAction).status, "failed");
   });
 
   it("treats a Microsoft sign-in gap from an approved tool as a failure", async () => {

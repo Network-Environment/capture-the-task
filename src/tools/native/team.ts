@@ -1,10 +1,11 @@
 /** Tier 2. Org directory, work assignment, commitments, check-ins, follow-through. */
 import type { NativeTool } from "../types";
 import { listFollowThrough, markCommitmentDone } from "../../meetings/recall";
-import { assessAssignment, findAtRiskWork, listOrgWorkload, listWorkload, lookupOrg, rememberOrgPreference, rememberOrgResponsibility, suggestAssignee } from "../../org/store";
+import { assessAssignment, findAtRiskWork, listOrgDirectory, listOrgWorkload, listWorkload, lookupOrg, rememberOrgPreference, rememberOrgResponsibility, suggestAssignee } from "../../org/store";
 import { denyMeetings, ensureMeetingViewerAccess } from "../../meetings/access";
 import { assignWorkForUser, completeWork, nudgeWork } from "../../work/assign";
 import { applyCheckInUpdates, proposeCheckInUpdates, sendFollowthroughBriefings, type CheckInUpdate } from "../../org/checkins";
+import { resolvePerson } from "../../org/resolve";
 import { parseEffort } from "./shared";
 
 export const teamTools: NativeTool[] = [
@@ -74,6 +75,26 @@ export const teamTools: NativeTool[] = [
         },
       },
     },
+    prepareApproval: async (_ctx, args) => {
+      const owner = String(args.owner ?? "");
+      let assignee = owner;
+      try {
+        const dir = await listOrgDirectory();
+        assignee = resolvePerson(dir.people, { ownerId: owner, ownerName: owner })?.displayName ?? owner;
+      } catch {
+        /* preview falls back to the name as typed */
+      }
+      return {
+        args,
+        preview: {
+          "assign to": assignee,
+          work: args.title,
+          due: args.due ? String(args.due).slice(0, 10) : "none",
+          ...(args.effort ? { effort: args.effort } : {}),
+          ...(args.detail ? { detail: args.detail } : {}),
+        },
+      };
+    },
     handler: async (ctx, args) => {
       return await assignWorkForUser(ctx.userId, {
         owner: String(args.owner ?? ""),
@@ -107,7 +128,7 @@ export const teamTools: NativeTool[] = [
     },
   },
   {
-    effect: "shared_write",
+    effect: "personal_write",
     reversible: true,
     definition: {
       type: "function",

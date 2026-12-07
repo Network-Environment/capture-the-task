@@ -274,21 +274,23 @@ export function deliveryPrefer(ref: unknown): StoredRef | undefined {
 }
 
 /**
- * A job snapshots its read tools when created. If Smartsheet MCP was down then, the
- * snapshot has no smartsheet__* reads, so top up reads (never writes) from the live envelope.
+ * A job snapshots its read tools when created. A snapshot with no smartsheet__* entry at all
+ * was taken while Smartsheet MCP was down, so top up reads (never writes) from the live
+ * envelope. Computed per run and never persisted, so the approved snapshot stays as approved.
  */
 export async function jobAllowedTools(
   job: Pick<Job, "allowedTools">,
   envelope: () => Promise<string[]> = scheduledReadToolEnvelope
 ): Promise<string[]> {
   if (!job.allowedTools) return envelope();
+  if (job.allowedTools.some((tool) => tool.startsWith("smartsheet__"))) return job.allowedTools;
   const smartsheetReads = (await envelope()).filter((tool) => tool.startsWith("smartsheet__"));
   return [...new Set([...job.allowedTools, ...smartsheetReads])];
 }
 
 async function runJob(_adapter: CloudAdapter, _botAppId: string, job: Job): Promise<void> {
   console.log(`[orchestrator] running ${job.id} (${job.name})`);
-  job = { ...job, allowedTools: await jobAllowedTools(job) };
+  const allowedTools = await jobAllowedTools(job);
   const retryCount = Number((job as unknown as Record<string, unknown>).retryCount ?? 0);
   try {
     const result = await runAgent(
@@ -298,7 +300,7 @@ async function runJob(_adapter: CloudAdapter, _botAppId: string, job: Job): Prom
         origin: "scheduled_job",
         channel: "internal",
         trigger: `job:${job.name}`,
-        allowedTools: job.allowedTools,
+        allowedTools,
         preapprovedTools: job.actionTools,
         authorization: {
           explicit: true,
@@ -315,7 +317,6 @@ async function runJob(_adapter: CloudAdapter, _botAppId: string, job: Job): Prom
       "digest"
     );
 
-    // Return to the chat the job was scheduled from; otherwise the user's latest channel.
     const prefer = deliveryPrefer(job.conversationRef);
     const delivered = await deliver(job.userId, `⏰ **${job.name}**\n\n${result}`, prefer, { recordTurn: true });
     if (!delivered) throw new Error("scheduled job result was not delivered");
