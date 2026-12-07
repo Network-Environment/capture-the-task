@@ -4,7 +4,7 @@ TaskBrain is a capture-and-follow-through assistant. You talk to it in a 1:1 Tea
 
 Use a 1:1 chat for this. In a group chat it can look things up, and it will not save personal notes or assign work.
 
-Looking something up happens right away. Saving, assigning, scheduling, or changing a shared system comes back as a preview first. Reply `approve pa-…` (or tap Approve) only when the preview is what you asked for. Nothing is written until you do.
+Looking something up happens right away, and so does saving your own note or task (say `undo` if it was wrong). Assigning work, scheduling, sending mail, changing your calendar, or changing a shared system comes back as a preview first. In Teams, tap Approve. By text, or if you prefer typing, reply `approve pa-…`. Only approve when the preview is what you asked for. Nothing is written until you do.
 
 The first time it needs your Microsoft 365 account, it sends a sign-in card in the Teams chat. One sign-in covers Teams and text message: your calendar, mail, files, and To Do.
 
@@ -18,7 +18,7 @@ File a note or a personal task.
 
 > Add a task to call Pat tomorrow.
 
-A task also lands in Microsoft To Do. If you change your mind within about 15 minutes, say `undo`. That removes the note. It does not delete the To Do task.
+These save right away, with no preview. A task also lands in Microsoft To Do. If you change your mind within about 15 minutes, say `undo`. That removes the note. It does not delete the To Do task.
 
 ## Ask about your calendar
 
@@ -44,13 +44,15 @@ Drafts and sends wait for approval, and they go out from your mailbox.
 
 ## Find a file
 
-It can search and read OneDrive or SharePoint files you can already open.
+It can search OneDrive or SharePoint files you can already open. It reads the contents of text files (plain text, Markdown, CSV, JSON). For Word, PDF, and other binary files, it finds the file and gives you the link, but it does not read what is inside.
 
 > Find the commissioning notes in my files.
 
 Editing a text file waits for approval.
 
 ## Ask what a meeting decided
+
+Meeting summaries, the team directory, and assigning work need the Meeting viewer role in the TaskBrain org directory. Ask a TaskBrain admin if it says you don't have access. Anyone can list their own open commitments.
 
 Stored meeting summaries cover about the last 90 days: decisions, discussion, and who committed to what. Use your calendar for when a meeting happened, and a summary for what happened in it.
 
@@ -70,7 +72,7 @@ The directory has people, teams, what someone is supposed to own, how loaded the
 
 ## Hand work to someone
 
-Name the person and the work. It checks whether that fits what they own and what is already on their plate, then assigns only if you still want that owner.
+Name the person and the work. It checks whether that fits what they own and what is already on their plate. Then it shows a preview naming the owner, the work, and the due date. Nothing reaches them until you approve.
 
 > Assign Morgan the generator warranty review due Thursday.
 
@@ -116,11 +118,11 @@ Chat replies stay short. If you want the full version in your inbox, say:
 
 > Email me this.
 
-It sends from your mailbox to your own address, and it waits for your approval first. The first time, it will ask for your email address.
+It sends the previous answer from your mailbox to your own address, and it waits for your approval first. It looks up your address itself, so you don't have to type it.
 
 ## A few things it will not do
 
 - Open another person's calendar or mailbox.
-- Send mail, change a sheet, or change your calendar without showing you a preview first.
+- Send mail, assign work, change a sheet, or change your calendar without showing you a preview first.
 - Treat a quoted or hypothetical instruction as permission to act.
 - Invent an answer when a source is empty or you are not signed in. It says so instead.
