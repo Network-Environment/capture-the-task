@@ -170,7 +170,7 @@ describe("risk policy", () => {
     assert.equal(operationMetadata("search_my_calendar").effect, "read");
     assert.equal(operationMetadata("explain_taskbrain").effect, "read");
     assert.equal(operationMetadata("complete_commitment").effect, "shared_write");
-    assert.equal(operationMetadata("assign_work").effect, "personal_write");
+    assert.equal(operationMetadata("assign_work").effect, "shared_write");
     assert.equal(operationMetadata("remember_org_preference").effect, "shared_write");
     assert.equal(operationMetadata("create_graph_task").effect, "shared_write");
     assert.equal(operationMetadata("open_pmo_board").effect, "reversible_shared_write");

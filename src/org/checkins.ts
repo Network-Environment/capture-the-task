@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cosmosContainer } from "../services/cosmos";
 import { parkAction } from "../services/approvals";
 import type { AuthorizationContext } from "../services/intent";
+import type { ToolContext } from "../tools/types";
 import { findWork, upsertWork } from "../work/store";
 import type { WorkStatus } from "../work/types";
 import { listOpenCommitments, upsertCommitment } from "../meetings/store";
@@ -144,7 +145,9 @@ export function matchCheckInUpdates(
 export async function proposeCheckInUpdates(
   userId: string,
   input: { checkInId?: string; updates: CheckInUpdate[]; response?: string },
-  authorization?: AuthorizationContext
+  authorization?: AuthorizationContext,
+  /** The turn's context; the reply is only trusted when the parked id is recorded here. */
+  turn?: Pick<ToolContext, "pendingApprovals" | "pendingApprovalMessages">
 ): Promise<string> {
   const { person, checkIn } = await resolveOwnCheckIn(userId, input.checkInId);
   if (!person || !checkIn) return "No pending daily check-in for this user.";
@@ -191,7 +194,12 @@ export async function proposeCheckInUpdates(
     response: input.response?.slice(0, 2000),
     proposedAt: new Date().toISOString(),
   });
-  return `Proposed: ${summary}. Reply approve ${pendingId} to apply, or deny ${pendingId}.`;
+  const message = `Proposed: ${summary}. Reply approve ${pendingId} to apply, or deny ${pendingId}.`;
+  if (turn) {
+    turn.pendingApprovals = [...(turn.pendingApprovals ?? []), pendingId];
+    turn.pendingApprovalMessages = [...(turn.pendingApprovalMessages ?? []), message];
+  }
+  return message;
 }
 
 export async function applyCheckInUpdates(

@@ -24,3 +24,9 @@ test("pending action ids round-trip through approve and deny commands", () => {
   assert.deepStrictEqual(parseApprovalCommand(`DENY ${id}`), { verb: "deny", id });
   assert.strictEqual(parseApprovalCommand(`approve ${id} extra`), undefined);
 });
+
+test("approval ids are matched case-insensitively against lowercase stored ids", () => {
+  const id = newPendingActionId();
+  assert.deepStrictEqual(parseApprovalCommand(`Approve ${id.toUpperCase()}`), { verb: "approve", id });
+  assert.deepStrictEqual(parseApprovalCommand(`  deny PA-${id.slice(3).toUpperCase()} `), { verb: "deny", id });
+});

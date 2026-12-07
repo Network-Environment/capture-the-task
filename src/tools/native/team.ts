@@ -48,7 +48,7 @@ export const teamTools: NativeTool[] = [
     },
   },
   {
-    effect: "personal_write",
+    effect: "shared_write",
     reversible: true,
     definition: {
       type: "function",
@@ -57,7 +57,9 @@ export const teamTools: NativeTool[] = [
         description:
           "Create a durable work assignment for a named org person and fan it out to their stored " +
           "queues (Teams card, To Do, Planner, Smartsheet). Call assess_assignment first (or lookup_org plus " +
-          "list_workload). If fit or capacity is poor, tell the speaker and assign only if they still want that owner. " +
+          "list_workload) and include its fit and capacity summary in your reply. If fit or capacity is poor, " +
+          "say so and assign only if the speaker still wants that owner. This parks a preview for the speaker " +
+          "to approve; nothing is assigned or sent until they approve. " +
           "Do not pick destinations — the org record does.",
         parameters: {
           type: "object",
@@ -85,7 +87,7 @@ export const teamTools: NativeTool[] = [
     },
   },
   {
-    effect: "personal_write",
+    effect: "shared_write",
     reversible: true,
     definition: {
       type: "function",
@@ -105,7 +107,7 @@ export const teamTools: NativeTool[] = [
     },
   },
   {
-    effect: "personal_write",
+    effect: "shared_write",
     reversible: true,
     definition: {
       type: "function",
@@ -370,7 +372,7 @@ export const teamTools: NativeTool[] = [
         checkInId: args.checkInId ? String(args.checkInId) : undefined,
         response: args.response ? String(args.response) : undefined,
         updates: parseCheckInUpdates(args.updates),
-      }, ctx.authorization);
+      }, ctx.authorization, ctx);
     },
   },
   {

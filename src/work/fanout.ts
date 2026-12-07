@@ -84,19 +84,26 @@ async function sendTeamsCardViaRef(entraId: string, work: WorkAssignment, notice
   }
 }
 
+/**
+ * Graph requires exactly two owner members for a oneOnOne chat, and an
+ * application token cannot be a member itself, so the pair is the requester
+ * and the assignee.
+ */
+export function oneOnOneChatBody(requesterId: string, assigneeId: string) {
+  const member = (id: string) => ({
+    "@odata.type": "#microsoft.graph.aadUserConversationMember",
+    roles: ["owner"],
+    "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${id}')`,
+  });
+  return { chatType: "oneOnOne", members: [member(requesterId), member(assigneeId)] };
+}
+
 async function graphPostChatCard(entraId: string, work: WorkAssignment, notice?: string): Promise<string | undefined> {
+  const requester = work.requesterUserId;
+  if (!requester || requester.toLowerCase() === entraId.toLowerCase()) return undefined;
   const created = await graphAppJson<{ id: string }>("/chats", {
     method: "POST",
-    body: JSON.stringify({
-      chatType: "oneOnOne",
-      members: [
-        {
-          "@odata.type": "#microsoft.graph.aadUserConversationMember",
-          roles: ["owner"],
-          "kevin.m@example.com": `https://graph.microsoft.com/v1.0/users('${entraId}')`,
-        },
-      ],
-    }),
+    body: JSON.stringify(oneOnOneChatBody(requester, entraId)),
   });
   if (!created.id) return undefined;
   await graphAppJson(`/chats/${created.id}/messages`, {

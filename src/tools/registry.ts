@@ -17,6 +17,8 @@ import {
   type OperationMetadata,
 } from "../services/intent";
 import { channelPolicy } from "../channels/types";
+import { listOrgDirectory } from "../org/store";
+import { resolvePerson } from "../org/resolve";
 import { setPendingClarification } from "../services/session";
 import { guardedMutation, isUnknownMutation } from "../services/runFence";
 import { latestToolTrace, recordToolTrace } from "../services/savedSkills";
@@ -185,7 +187,8 @@ export async function dispatch(
       }
       if (policy.decision === "deny") return `NOT_ALLOWED: ${policy.reason}`;
       if (policy.decision === "approve" && approvalId) {
-        const message = approvalMessage(approvalId, name, args) + ` Reason: ${policy.reason}`;
+        const message =
+          approvalMessage(approvalId, name, await previewArgs(name, args)) + ` Reason: ${policy.reason}`;
         ctx.pendingApprovalMessages = [...(ctx.pendingApprovalMessages ?? []), message];
         return message;
       }
@@ -240,20 +243,43 @@ export async function executeApprovedAction(
   }
   const prior = await latestToolTrace(action.userId);
   await recordToolTrace(action.userId, [...prior, action.tool]);
-  return dispatch(
-    {
-      userId: action.userId,
-      origin: "approval",
-      channel: extras.channel ?? "internal",
-      trigger: "approved_action",
-      authorization,
-      getGraphToken: extras.getGraphToken,
-      conversationRef: extras.conversationRef,
-      conversationId: extras.conversationId,
-      ledger: extras.ledger,
-    },
-    action.tool,
-    action.args,
-    { approved: true }
-  );
+  const ctx: ToolContext = {
+    userId: action.userId,
+    origin: "approval",
+    channel: extras.channel ?? "internal",
+    trigger: "approved_action",
+    authorization,
+    getGraphToken: extras.getGraphToken,
+    conversationRef: extras.conversationRef,
+    conversationId: extras.conversationId,
+    ledger: extras.ledger,
+  };
+  const result = await dispatch(ctx, action.tool, action.args, { approved: true });
+  // A Microsoft sign-in gap is rewritten into a friendly reply that no longer
+  // looks like a failure; the context flag is the reliable signal.
+  if (ctx.unmetReply) throw new Error(ctx.unmetReply);
+  return result;
+}
+
+/**
+ * Preview lines for tools whose raw args are not readable (ids, aliases).
+ * Falls back to the generic key/value preview when nothing better is known.
+ */
+async function previewArgs(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (name !== "assign_work") return args;
+  const owner = String(args.owner ?? "");
+  let assignee = owner;
+  try {
+    const dir = await listOrgDirectory();
+    assignee = resolvePerson(dir.people, { ownerId: owner, ownerName: owner })?.displayName ?? owner;
+  } catch {
+    /* preview falls back to the name as typed */
+  }
+  return {
+    "assign to": assignee,
+    work: args.title,
+    due: args.due ? String(args.due).slice(0, 10) : "none",
+    ...(args.effort ? { effort: args.effort } : {}),
+    ...(args.detail ? { detail: args.detail } : {}),
+  };
 }

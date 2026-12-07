@@ -11,6 +11,7 @@
 import { logActivity } from "./activityLog";
 import { loadConfig } from "../config";
 import { randomUUID } from "node:crypto";
+import { isGraphSignInFailure } from "./capabilityGap";
 import { cosmosContainer } from "./cosmos";
 import {
   evaluateOperation,
@@ -60,8 +61,21 @@ export function parseApprovalCommand(
 ): { verb: "approve" | "deny"; id: string } | undefined {
   const match = text.trim().match(/^(approve|deny)\s+(pa-[a-z0-9]+)$/i);
   return match
-    ? { verb: match[1].toLowerCase() as "approve" | "deny", id: match[2] }
+    ? { verb: match[1].toLowerCase() as "approve" | "deny", id: match[2].toLowerCase() }
     : undefined;
+}
+
+/**
+ * Tools report most failures as plain text, not exceptions. Recognize only the
+ * known failure shapes so a normal result is never mistaken for one.
+ */
+const TOOL_FAILURE =
+  /^(?:NOT_ALLOWED:|INVALID_ARGUMENTS:|CLARIFY:|Unknown tool:|Tool \S+ failed|Execution failed|No job matching|No matching open work item|No org person matching|Work item not found|Owner is no longer in the org|Meeting intelligence is limited)/;
+
+export function toolFailureReason(result: string): string | undefined {
+  const text = result.trim();
+  if (TOOL_FAILURE.test(text) || isGraphSignInFailure(text)) return text;
+  return undefined;
 }
 
 export async function parkAction(
@@ -157,6 +171,7 @@ export async function handleApprovalCommand(
   }
 
   let result: string;
+  let failed = false;
   try {
     const executing = { ...action, status: "executing" as const, ttl: 3600 };
     const claimed = await pending().item(id, userId).replace(executing, {
@@ -165,19 +180,24 @@ export async function handleApprovalCommand(
     const claimedAction = claimed.resource as PendingAction | undefined;
     if (!claimedAction) throw new Error("Could not claim pending action.");
     result = await execute(claimedAction, currentAuthorization);
+    const failure = toolFailureReason(result);
+    if (failure) throw new Error(failure);
     await pending().item(id, userId).replace({
       ...claimedAction,
       status: "approved",
       ttl: 604800,
-    });
+    }).catch(() => { /* the action ran; the executing state still blocks a rerun */ });
   } catch (err) {
+    failed = true;
     try {
       const { resource: latest } = await pending().item(id, userId).read<PendingAction>();
       if (latest?.status === "executing") {
         await pending().item(id, userId).replace({ ...latest, status: "failed", ttl: 604800 });
       }
     } catch { /* retain the claimed state if final audit write fails */ }
-    result = `Execution failed: ${(err as Error).message}`;
+    result =
+      `Approved, but ${action.tool} did not complete: ${(err as Error).message.slice(0, 1500)}\n` +
+      "I marked it failed so it can't run twice. Ask me to prepare it again if you still want it.";
   }
   void logActivity({
     type: "tool_call",
@@ -185,7 +205,8 @@ export async function handleApprovalCommand(
     origin: "approval",
     channel: "internal",
     trigger: "approve_write",
-    detail: { tool: action.tool, approved: true },
+    detail: { tool: action.tool, approved: true, ...(failed ? { failed } : {}) },
   });
+  if (failed) return result;
   return `Approved and executed ${action.tool}:\n${result.slice(0, 1500)}`;
 }
