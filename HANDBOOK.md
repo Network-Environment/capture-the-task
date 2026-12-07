@@ -325,7 +325,7 @@ the same owner + work mark the prior commitment done.
 
 Chat tools `recall_meetings`, `list_commitments`, `complete_commitment`, and `lookup_org` are org-wide but **viewer-gated**. Access is the union of the Bicep `MEETING_VIEWERS` bootstrap list (Adam and Valerie) and active org people who hold a role titled `Meeting viewer` (or whose person title is that string) and have an Entra object id. Other TaskBrain users get a deny string. Personal notes stay user-scoped.
 
-Tenant setup that Bicep cannot do: `./scripts/setup-meeting-ingest.sh` assigns Graph application roles on the Function managed identity. `./scripts/setup-followthrough.sh` assigns Tasks.ReadWrite.All, Chat.Create, Chat.ReadWrite.All, and Mail.Send on **every** TaskBrain App Service identity (gateway, worker, admin) plus the Function. The worker must have those roles or `assign_work` Graph 1:1 / To Do fanout fails even when org people have Entra ids. A Teams admin must then grant a tenant-wide application access policy and set `EnableGraphTranscriptAccess` / `EnableAttributedTranscripts` (MicrosoftTeams PowerShell **7.9.0+**, or Teams admin center → Meetings → Meeting settings → Transcript API access). Existing meeting transcription does **not** enable Graph export.
+Tenant setup that Bicep cannot do: `./scripts/setup-meeting-ingest.sh` assigns Graph application roles on the Function managed identity. `./scripts/setup-followthrough.sh` assigns Tasks.ReadWrite.All, Chat.Create, Chat.ReadWrite.All, and Mail.Send on **every** TaskBrain App Service identity (gateway, worker, admin) plus the Function. The worker must have those roles or `assign_work` To Do / Planner / mail fanout fails even when org people have Entra ids. Assignee chat cards go through the bot's stored Teams reference only; Graph rejects app-only chat posts, so Chat.Create and Chat.ReadWrite.All are no longer used by fanout. A Teams admin must then grant a tenant-wide application access policy and set `EnableGraphTranscriptAccess` / `EnableAttributedTranscripts` (MicrosoftTeams PowerShell **7.9.0+**, or Teams admin center → Meetings → Meeting settings → Transcript API access). Existing meeting transcription does **not** enable Graph export.
 
 Discovery repeats are deduped by transcript ID. Existing meeting summaries
 are recognized and marked summarized without another model call.
@@ -702,7 +702,7 @@ repo, org permission to upload Teams apps.
 
 1. **Bootstrap (one-time, out of band):**
    `./scripts/bootstrap.sh <org>/<repo> rg-taskbrain eastus`
-   Creates the bot app registration (+2-year secret, delegated Graph Tasks.ReadWrite, Calendars.ReadWrite, Mail.ReadWrite, and Files.ReadWrite.All,
+   Creates the bot app registration (+2-year secret, delegated Graph Tasks.ReadWrite, Calendars.ReadWrite, Mail.ReadWrite, Mail.Send, Mail.Read.Shared, and Files.ReadWrite.All,
    admin consent, OAuth redirect), the CI app with GitHub OIDC federation and
    Contributor + RBAC Administrator on the RG, required resource providers,
    the resource group, and the TaskBrain Admin Entra app (assignment-required
@@ -990,7 +990,13 @@ logging already support it. Do not pay this tax early.
   Speech key/region.
 - **To Do errors → "saved to brain instead":** OAuth connection name must
   equal `GRAPH_CONNECTION_NAME`; test the connection in the bot resource
-  blade; confirm consent for Tasks.ReadWrite, Calendars.ReadWrite, Mail.ReadWrite, and Files.ReadWrite.All.
+  blade; confirm consent for Tasks.ReadWrite, Calendars.ReadWrite, Mail.ReadWrite, Mail.Send,
+  Mail.Read.Shared, and Files.ReadWrite.All.
+- **Send or shared-mailbox search returns Graph 403:** Mail.Send and Mail.Read.Shared were added
+  to the bot registration and OAuth connection after first rollout. Grant admin consent on the
+  bot app registration. Users who signed in before the change may need a fresh sign-in before
+  their stored token carries the new scopes. Shared-mailbox search also needs Exchange read
+  permission on `SHARED_MAILBOX` for that user.
 - **No MCP tools:** check `SMARTSHEET_API_TOKEN`; console logs
   `[mcp] failed to connect` per server; the bot degrades gracefully, so
   capture still works.

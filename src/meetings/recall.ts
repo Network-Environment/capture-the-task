@@ -4,6 +4,7 @@ import { formatMeetingActions, isGenericActionAsk, pickMeetingForActions, pickTr
 import { processAvailableTranscript } from "./ingest";
 import { listOpenCommitments, searchMeetings, upsertCommitment, claimTranscript, findMeetingByTranscript, listTranscriptAvailability, recentMeetingsWithActions, setTranscriptAvailabilityStatus, type MeetingDateRange, meetingBoundIso } from "./store";
 import { listOrgDirectory } from "../org/store";
+import { isSelfReference } from "../org/resolve";
 import type { CommitmentDoc } from "./types";
 import type { ActivityAttribution } from "../services/activityLog";
 import { projectCommitment } from "../graph/project";
@@ -153,8 +154,6 @@ export async function answerMeetingActions(
   }
 }
 
-const SELF_OWNER = /^(me|my|mine|self|myself)$/i;
-
 /** The requester's own commitments: their Entra id, or their org person id. */
 async function ownCommitmentFilter(userId: string): Promise<(c: CommitmentDoc) => boolean> {
   const id = userId.toLowerCase();
@@ -172,7 +171,7 @@ async function ownCommitmentFilter(userId: string): Promise<(c: CommitmentDoc) =
 
 /** Anyone may list their own commitments; another owner or everyone needs viewer access. */
 export async function listFollowThrough(userId: string, owner?: string): Promise<string> {
-  const self = !!owner && SELF_OWNER.test(owner.trim());
+  const self = !!owner && isSelfReference(owner);
   if (!self && !(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const key = owner?.toLowerCase();
   const match = self

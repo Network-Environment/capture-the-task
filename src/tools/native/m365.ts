@@ -41,10 +41,15 @@ export const m365Tools: NativeTool[] = [
               type: "string",
               description: "Optional words that must appear in the calendar event subject",
             },
-            start: { type: "string", description: "Optional ISO date/time range start" },
+            start: {
+              type: "string",
+              description: "Optional range start. A date-only value means 00:00 US Central; a time without offset is Central",
+            },
             end: {
               type: "string",
-              description: "ISO date/time range end. Omit for past events only; set in the future to include upcoming events",
+              description:
+                "Range end. A date-only value runs through the end of that Central day (start=end=2026-12-08 is all of Dec 8). " +
+                "Omit for past events only; set in the future to include upcoming events",
             },
             limit: { type: "number", description: "Number of matching events, 1-10" },
           },
@@ -165,7 +170,7 @@ export const m365Tools: NativeTool[] = [
         name: "search_my_mail",
         description:
           "Search the requester's own Outlook mailbox. Works on every channel after their one-time Microsoft sign-in. " +
-          "Returns the newest matches first, with subjects, ids, sender addresses, and previews. Does not open anyone else's mail.",
+          "Returns the best matches, newest first, with subjects, ids, sender addresses, and previews. Does not open anyone else's mail.",
         parameters: {
           type: "object",
           properties: {
@@ -192,7 +197,7 @@ export const m365Tools: NativeTool[] = [
         name: "search_shared_mail",
         description:
           "Search the configured shared mailbox using the requester's Microsoft sign-in. Works on every channel. " +
-          "Returns the newest matches first, with subjects, ids, sender addresses, and previews. Does not open any other mailbox, and does not send.",
+          "Returns the best matches, newest first, with subjects, ids, sender addresses, and previews. Does not open any other mailbox, and does not send.",
         parameters: {
           type: "object",
           properties: {

@@ -1,7 +1,7 @@
 /**
  * Application-permission Graph client (App Service MSI). Used to write another
- * person's To Do / Planner and to fall back to 1:1 or channel messages when
- * we have no Bot Framework conversation reference.
+ * person's To Do / Planner and to fall back to channel messages when we have
+ * no Bot Framework conversation reference. Graph rejects app-only 1:1 chat posts.
  */
 import { DefaultAzureCredential } from "@azure/identity";
 
