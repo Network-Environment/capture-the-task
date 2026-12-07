@@ -1,6 +1,7 @@
 import { BlobServiceClient } from "@azure/storage-blob";
 import { createHash } from "node:crypto";
 import { cosmosContainer } from "../services/cosmos";
+import { isDateOnly, userDayBounds, zonedWallTimeToUtc } from "../services/userTime";
 import type {
   CheckpointDoc,
   CommitmentDoc,
@@ -326,10 +327,20 @@ export async function claimTranscript(
   }
 }
 
-/** ISO bounds on startAt; a date-only until covers that whole day. */
+/** Bounds on startAt. Date-only values are user-zone days (until covers the whole day). */
 export interface MeetingDateRange {
   since?: string;
   until?: string;
+}
+
+/** A UTC ISO string comparable with stored startAt; throws on an invalid date. */
+export function meetingBoundIso(edge: "since" | "until", value: string): string {
+  const text = value.trim();
+  if (isDateOnly(text)) {
+    const day = userDayBounds(text);
+    return (edge === "since" ? day.start : day.end).toISOString();
+  }
+  return zonedWallTimeToUtc(text).toISOString();
 }
 
 export function buildMeetingSearchQuery(
@@ -344,14 +355,11 @@ export function buildMeetingSearchQuery(
   const where: string[] = [];
   if (range.since) {
     where.push("c.startAt >= @since");
-    parameters.push({ name: "@since", value: range.since });
+    parameters.push({ name: "@since", value: meetingBoundIso("since", range.since) });
   }
   if (range.until) {
     where.push("c.startAt <= @until");
-    parameters.push({
-      name: "@until",
-      value: /^\d{4}-\d{2}-\d{2}$/.test(range.until) ? `${range.until}T23:59:59.999Z` : range.until,
-    });
+    parameters.push({ name: "@until", value: meetingBoundIso("until", range.until) });
   }
   return {
     query: `

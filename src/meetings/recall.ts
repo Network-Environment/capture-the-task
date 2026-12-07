@@ -2,7 +2,7 @@ import { embed } from "../services/router";
 import { denyMeetings, ensureMeetingViewerAccess } from "./access";
 import { formatMeetingActions, isGenericActionAsk, pickMeetingForActions, pickTranscriptForActions } from "./actions";
 import { processAvailableTranscript } from "./ingest";
-import { listOpenCommitments, searchMeetings, upsertCommitment, claimTranscript, findMeetingByTranscript, listTranscriptAvailability, recentMeetingsWithActions, setTranscriptAvailabilityStatus, type MeetingDateRange } from "./store";
+import { listOpenCommitments, searchMeetings, upsertCommitment, claimTranscript, findMeetingByTranscript, listTranscriptAvailability, recentMeetingsWithActions, setTranscriptAvailabilityStatus, type MeetingDateRange, meetingBoundIso } from "./store";
 import { listOrgDirectory } from "../org/store";
 import type { CommitmentDoc } from "./types";
 import type { ActivityAttribution } from "../services/activityLog";
@@ -33,7 +33,10 @@ function isOverdue(c: CommitmentDoc, now = Date.now()): boolean {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/;
 
-/** Accepts YYYY-MM-DD or a full ISO timestamp; anything else is an error message. */
+/**
+ * Accepts YYYY-MM-DD (a user-zone day; until covers all of it) or an ISO timestamp.
+ * Returns UTC ISO bounds comparable with stored startAt; anything else is an error message.
+ */
 export function parseMeetingDateRange(
   since?: string,
   until?: string
@@ -42,12 +45,14 @@ export function parseMeetingDateRange(
   for (const [name, raw] of [["since", since], ["until", until]] as const) {
     const value = raw?.trim();
     if (!value) continue;
-    if (!ISO_DATE.test(value) || !Number.isFinite(Date.parse(value))) {
+    try {
+      if (!ISO_DATE.test(value)) throw new Error("not ISO");
+      range[name] = meetingBoundIso(name, value);
+    } catch {
       return { error: `${name} must be an ISO date such as 2026-12-01.` };
     }
-    range[name] = value;
   }
-  if (range.since && range.until && range.since.slice(0, 10) > range.until.slice(0, 10)) {
+  if (range.since && range.until && range.since > range.until) {
     return { error: "since must be on or before until." };
   }
   return range;
@@ -70,7 +75,7 @@ export async function recallMeetings(
   );
   if (!hits.length) {
     const window = range.since || range.until
-      ? ` between ${range.since ?? "the start"} and ${range.until ?? "now"}`
+      ? ` between ${dates.since?.trim() || "the start"} and ${dates.until?.trim() || "now"}`
       : "";
     return `No matching meetings in the 90-day index${window}.`;
   }

@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   createMailDraft,
-  formatMailbox,
   searchMyMail,
   searchSharedMail,
   sendMail,
   validRecipient,
 } from "../src/services/graphMailbox";
+import { formatMailbox } from "../src/services/graphFormat";
 import { m365Tools } from "../src/tools/native/m365";
 import type { ToolContext } from "../src/tools/types";
 
@@ -32,23 +32,32 @@ const messages = [
 ];
 
 describe("mail search query and order", () => {
-  it("passes terms and KQL unquoted, over-fetches, and returns newest first trimmed to limit", async () => {
+  it("sends the whole query in double quotes, over-fetches, and returns newest first trimmed to limit", async () => {
     const calls: Call[] = [];
     const result = await searchMyMail("t", "from:Morgan commissioning", 2, recorder(() => ({ value: messages }), calls));
-    assert.equal(searchParam(calls[0].url), "from:Morgan commissioning");
+    assert.equal(searchParam(calls[0].url), '"from:Morgan commissioning"');
     assert.match(calls[0].url, /\$top=25/);
     assert.doesNotMatch(calls[0].url, /\$orderby/);
     const ids = [...result.matchAll(/Id: (\S+)/g)].map((match) => match[1]);
     assert.deepEqual(ids, ["new", "mid"]);
   });
 
-  it("keeps balanced phrase quotes and drops an unbalanced quote", async () => {
+  it("escapes embedded double quotes and backslashes inside the quoted query", async () => {
     const calls: Call[] = [];
     const fetchImpl = recorder(() => ({ value: [] }), calls);
     await searchMyMail("t", 'subject:"site visit" Morgan', 5, fetchImpl);
     await searchMyMail("t", 'Morgan "commissioning', 5, fetchImpl);
-    assert.equal(searchParam(calls[0].url), 'subject:"site visit" Morgan');
-    assert.equal(searchParam(calls[1].url), "Morgan commissioning");
+    await searchMyMail("t", "path C:\\temp", 5, fetchImpl);
+    assert.equal(searchParam(calls[0].url), '"subject:\\"site visit\\" Morgan"');
+    assert.equal(searchParam(calls[1].url), '"Morgan \\"commissioning"');
+    assert.equal(searchParam(calls[2].url), '"path C:\\\\temp"');
+  });
+
+  it("does not call Graph for a blank query", async () => {
+    const calls: Call[] = [];
+    const result = await searchMyMail("t", "   ", 5, recorder(() => ({ value: [] }), calls));
+    assert.equal(calls.length, 0);
+    assert.match(result, /empty/);
   });
 
   it("applies the same query and order to the shared mailbox", async () => {
@@ -58,7 +67,7 @@ describe("mail search query and order", () => {
     try {
       const result = await searchSharedMail("t", "from:Morgan", 10, recorder(() => ({ value: messages }), calls));
       assert.match(calls[0].url, /\/users\/shared%40example.com\/messages/);
-      assert.equal(searchParam(calls[0].url), "from:Morgan");
+      assert.equal(searchParam(calls[0].url), '"from:Morgan"');
       assert.match(calls[0].url, /\$top=25/);
       assert.ok(result.indexOf("Id: new") < result.indexOf("Id: mid"));
       assert.ok(result.indexOf("Id: mid") < result.indexOf("Id: old"));

@@ -4,6 +4,8 @@
  * Shared-mailbox search uses only SHARED_MAILBOX, still with that same token.
  * Drafts and sends stay on the requester's mailbox.
  */
+import { formatMailbox } from "./graphFormat";
+
 const GRAPH = "https://graph.microsoft.com/v1.0";
 
 export interface MailDraft {
@@ -29,14 +31,6 @@ export function isSelfRecipient(value: string): boolean {
 /** A recipient the model may pass before resolution: an address, or the requester themselves. */
 export function validRecipient(value: string): boolean {
   return validEmail(value) || isSelfRecipient(value);
-}
-
-/** `Name <address>` when both exist, so replies can be addressed. */
-export function formatMailbox(entry: { name?: string; address?: string } | undefined): string {
-  const name = entry?.name?.trim() ?? "";
-  const address = entry?.address?.trim() ?? "";
-  if (name && address && name.toLowerCase() !== address.toLowerCase()) return `${name} <${address}>`;
-  return name || address;
 }
 
 async function graphJson(
@@ -91,17 +85,16 @@ function formatMailHits(rows: MailHit[], empty: string): string {
 }
 
 // Graph $search returns relevance order and rejects $orderby, so over-fetch and sort here.
+// Only the best matches are fetched, so "newest first" holds within them, not across the mailbox.
 const SEARCH_FETCH_SIZE = 25;
 
 function receivedMs(message: MailHit): number {
   return Date.parse(message.receivedDateTime ?? "") || 0;
 }
 
-/** Terms stay unquoted so Graph ANDs them and KQL like from:Morgan works; an unbalanced quote would break the query. */
-function searchTerms(query: string): string {
-  const q = query.trim();
-  const quotes = q.split('"').length - 1;
-  return (quotes % 2 ? q.replace(/"/g, "") : q).trim();
+/** Graph message $search requires the whole query in double quotes; KQL such as from:Morgan is parsed inside them. */
+function quotedSearch(query: string): string {
+  return `"${query.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 async function searchMailbox(
@@ -112,10 +105,10 @@ async function searchMailbox(
   fetchImpl: typeof fetch,
   empty: string
 ): Promise<string> {
-  const q = searchTerms(query);
+  const q = query.trim();
   if (!q) return "Mail search query was empty.";
   const url =
-    `${GRAPH}/${userPath}/messages?$search=${encodeURIComponent(q)}` +
+    `${GRAPH}/${userPath}/messages?$search=${encodeURIComponent(quotedSearch(q))}` +
     `&$top=${SEARCH_FETCH_SIZE}&$select=id,subject,from,receivedDateTime,bodyPreview`;
   const page = (await graphJson(
     token,

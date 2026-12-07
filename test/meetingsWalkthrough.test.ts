@@ -177,8 +177,9 @@ describe("recall_meetings date filters", () => {
     assert.deepEqual(
       both.parameters.filter((p) => p.name === "@since" || p.name === "@until"),
       [
-        { name: "@since", value: "2026-11-01" },
-        { name: "@until", value: "2026-11-30T23:59:59.999Z" },
+        // Nov 1 starts on CDT (UTC-5); Nov 30 ends on CST (UTC-6).
+        { name: "@since", value: "2026-11-01T05:00:00.000Z" },
+        { name: "@until", value: "2026-12-01T05:59:59.999Z" },
       ]
     );
 
@@ -187,12 +188,32 @@ describe("recall_meetings date filters", () => {
     assert.doesNotMatch(sinceOnly.query, /@until/);
 
     const exactUntil = buildMeetingSearchQuery([0.1], 6, { until: "2026-12-01T12:00:00Z" });
-    assert.equal(exactUntil.parameters.find((p) => p.name === "@until")?.value, "2026-12-01T12:00:00Z");
+    assert.equal(exactUntil.parameters.find((p) => p.name === "@until")?.value, "2026-12-01T12:00:00.000Z");
+  });
+
+  it("reads date-only and offset-less bounds as Central and normalizes datetimes to UTC", () => {
+    assert.deepEqual(parseMeetingDateRange("2026-12-08", "2026-12-08"), {
+      since: "2026-12-08T06:00:00.000Z",
+      until: "2026-12-09T05:59:59.999Z",
+    });
+    assert.deepEqual(parseMeetingDateRange("2026-12-08T09:00", "2026-12-08T17:30:00-05:00"), {
+      since: "2026-12-08T15:00:00.000Z",
+      until: "2026-12-08T22:30:00.000Z",
+    });
+  });
+
+  it("includes a 7 PM Central meeting on the until date and excludes the next evening", () => {
+    const { until } = parseMeetingDateRange(undefined, "2026-12-08") as { until: string };
+    const sevenPmCentral = "2026-12-09T01:00:00Z";
+    const nextDay = "2026-12-10T01:00:00Z";
+    assert.ok(Date.parse(sevenPmCentral) <= Date.parse(until));
+    assert.ok(Date.parse(nextDay) > Date.parse(until));
+    assert.ok(sevenPmCentral.replace("Z", ".000Z") <= until);
   });
 
   it("validates dates before searching", async () => {
-    assert.deepEqual(parseMeetingDateRange(" 2026-11-01 ", ""), { since: "2026-11-01" });
-    assert.deepEqual(parseMeetingDateRange(undefined, "2026-11-30"), { until: "2026-11-30" });
+    assert.deepEqual(parseMeetingDateRange(" 2026-11-01 ", ""), { since: "2026-11-01T05:00:00.000Z" });
+    assert.deepEqual(parseMeetingDateRange(undefined, "2026-11-30"), { until: "2026-12-01T05:59:59.999Z" });
     assert.deepEqual(parseMeetingDateRange("last week"), { error: "since must be an ISO date such as 2026-12-01." });
     assert.deepEqual(parseMeetingDateRange("2026-13-45"), { error: "since must be an ISO date such as 2026-12-01." });
     assert.deepEqual(parseMeetingDateRange("2026-12-05", "2026-12-01"), { error: "since must be on or before until." });

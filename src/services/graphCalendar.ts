@@ -1,6 +1,7 @@
 import { listOrgDirectory } from "../org/store";
 import { normalizeOrgName, resolvePerson } from "../org/resolve";
-import { formatMailbox } from "./graphMailbox";
+import { formatMailbox } from "./graphFormat";
+import { USER_TZ, isDateOnly, userDayBounds, zonedWallTimeToUtc } from "./userTime";
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const DEFAULT_LOOKBACK_DAYS = 730;
@@ -39,8 +40,13 @@ interface GraphPage {
 }
 
 export interface CalendarIdentity {
+  /** Free-text names: every token must be a whole word of the participant name. */
   names: string[];
   addresses: string[];
+  /** Directory display names: every token must match. */
+  fullNames?: string[];
+  /** Directory aliases: the participant's whole name must equal one. */
+  exactNames?: string[];
   ambiguity?: string;
 }
 
@@ -48,19 +54,27 @@ function boundedLimit(value: number | undefined): number {
   return Math.max(1, Math.min(10, Math.floor(Number(value) || 5)));
 }
 
-function parsedDate(value: string | undefined, fallback: Date): Date {
-  if (!value) return fallback;
-  const parsed = new Date(value);
-  if (!Number.isFinite(parsed.valueOf())) {
+/**
+ * Date-only and offset-less values are user-zone wall time. A date-only end covers that whole
+ * local day, so start=end=2026-12-08 is all of Dec 8; offset-less datetimes are exact instants.
+ */
+function parsedDate(value: string | undefined, fallback: Date, edge: "start" | "end"): Date {
+  const text = value?.trim();
+  if (!text) return fallback;
+  try {
+    if (isDateOnly(text)) {
+      const day = userDayBounds(text);
+      return edge === "start" ? day.start : day.end;
+    }
+    return zonedWallTimeToUtc(text);
+  } catch {
     throw new Error(`Invalid calendar date: ${value}`);
   }
-  return parsed;
 }
 
-const OUTPUT_ZONE = "America/Chicago";
 const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 const zoneFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: OUTPUT_ZONE,
+  timeZone: USER_TZ,
   weekday: "short",
   year: "numeric",
   month: "2-digit",
@@ -104,12 +118,15 @@ function nameMatches(requested: string, participant: string): boolean {
   return wanted.every((token) => have.has(token));
 }
 
-function identityMatches(
-  event: GraphEvent,
-  names: string[],
-  addresses: string[]
-): boolean {
-  if (!names.length && !addresses.length) return true;
+function wholeName(value: string): string {
+  return nameTokens(value).join(" ");
+}
+
+function identityMatches(event: GraphEvent, identity: CalendarIdentity): boolean {
+  const { names, addresses } = identity;
+  const fullNames = identity.fullNames ?? [];
+  const exactNames = (identity.exactNames ?? []).map(wholeName);
+  if (!names.length && !addresses.length && !fullNames.length && !exactNames.length) return true;
   const participants = [
     ...(event.attendees ?? []).map((attendee) => attendee.emailAddress),
     event.organizer?.emailAddress,
@@ -118,7 +135,10 @@ function identityMatches(
     const address = (participant?.address ?? "").trim().toLowerCase();
     if (address && addresses.includes(address)) return true;
     const name = participant?.name ?? "";
-    return names.some((wanted) => nameMatches(wanted, name));
+    return (
+      [...names, ...fullNames].some((wanted) => nameMatches(wanted, name)) ||
+      exactNames.includes(wholeName(name))
+    );
   });
 }
 
@@ -129,12 +149,17 @@ function keywordMatches(event: GraphEvent, keywords: string | undefined): boolea
   return query.split(" ").every((token) => subject.includes(token));
 }
 
-/** Directory aliases can be email addresses; those match by address, not by name. */
-export function identityFromLabels(labels: string[]): CalendarIdentity {
-  const clean = labels.map(normalizeOrgName).filter(Boolean);
+/**
+ * A resolved directory person matches by every display-name token, an exact alias, or an address.
+ * Aliases are never token-matched: "Val" must not match every "Val ..." participant.
+ */
+export function identityFromPerson(displayName: string, aliases: string[]): CalendarIdentity {
+  const alias = aliases.map(normalizeOrgName).filter(Boolean);
   return {
-    names: clean.filter((label) => !label.includes("@")),
-    addresses: clean.filter((label) => label.includes("@")),
+    names: [],
+    fullNames: [normalizeOrgName(displayName)].filter(Boolean),
+    exactNames: alias.filter((label) => !label.includes("@")),
+    addresses: alias.filter((label) => label.includes("@")),
   };
 }
 
@@ -148,7 +173,7 @@ async function attendeeIdentity(attendee: string | undefined): Promise<CalendarI
   const dir = await listOrgDirectory();
   const resolved = resolvePerson(dir.people, { ownerName: raw });
   if (resolved) {
-    return identityFromLabels([resolved.displayName, ...resolved.aliases]);
+    return identityFromPerson(resolved.displayName, resolved.aliases);
   }
 
   const first = normalizeOrgName(raw).split(" ")[0];
@@ -190,11 +215,12 @@ export async function searchMyCalendar(
   );
   const lookbackStart = new Date(now.valueOf() - lookbackDays * 86_400_000);
   const windowed = Boolean(args.end);
-  const end = parsedDate(args.end, now);
+  const end = parsedDate(args.end, now, "end");
   const defaultStart = windowed && end > now ? now : lookbackStart;
-  const start = parsedDate(args.start, defaultStart);
+  const start = parsedDate(args.start, defaultStart, "start");
   if (start >= end) throw new Error("Calendar start must be before end.");
-  const upcoming = windowed && start >= now;
+  // Soonest first whenever the window reaches into the future; past-only windows stay newest first.
+  const upcoming = windowed && end > now;
 
   const query = new URLSearchParams({
     startDateTime: start.toISOString(),
@@ -225,7 +251,7 @@ export async function searchMyCalendar(
   const matches = events
     .filter((event) => !event.isCancelled)
     .filter((event) => windowed || eventTime(event) <= now.valueOf())
-    .filter((event) => identityMatches(event, identity.names, identity.addresses))
+    .filter((event) => identityMatches(event, identity))
     .filter((event) => keywordMatches(event, args.keywords))
     .sort((a, b) => (upcoming ? eventTime(a) - eventTime(b) : eventTime(b) - eventTime(a)))
     .slice(0, boundedLimit(args.limit));

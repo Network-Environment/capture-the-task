@@ -46,19 +46,8 @@ import {
   validateIntentPlan,
 } from "./intent";
 const agentsConfig = loadConfig<{ default: string; profiles: Record<string, unknown> }>("agents");
-const USER_TZ = process.env.JOBS_TIMEZONE ?? "America/Chicago";
-
-/** The user's local date and weekday, so "Friday" and "this week" resolve against Central time. */
-export function todayPromptLine(now: Date = new Date()): string {
-  const date = new Intl.DateTimeFormat("en-CA", {
-    timeZone: USER_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(now);
-  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: USER_TZ, weekday: "long" }).format(now);
-  return `Today is ${weekday}, ${date} (${USER_TZ}).`;
-}
+import { todayPromptLine } from "./userTime";
+export { todayPromptLine };
 
 const INTENT_SYSTEM = `You are TaskBrain's intent interpreter. Understand what the user
 actually means before anything is saved or changed. Output ONLY JSON.
