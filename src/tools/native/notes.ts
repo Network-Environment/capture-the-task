@@ -359,12 +359,22 @@ export const notesTools: NativeTool[] = [
         description:
           "Search stored Teams/Plaud transcript summaries (last 90 days) for meeting content: " +
           "what was discussed, decided, or assigned. For action items, owners, and due dates, use meeting_actions. " +
-          "This is not a complete calendar and should not be the only source for whether or when a meeting occurred.",
+          "This is not a complete calendar and should not be the only source for whether or when a meeting occurred. " +
+          "To limit by when the meeting started, pass since and/or until as ISO dates (YYYY-MM-DD); " +
+          "convert relative dates such as yesterday, last week, or in November using today's date.",
         parameters: {
           type: "object",
           properties: {
             query: { type: "string" },
             k: { type: "number" },
+            since: {
+              type: "string",
+              description: "Earliest meeting start date, inclusive, as YYYY-MM-DD",
+            },
+            until: {
+              type: "string",
+              description: "Latest meeting start date, inclusive, as YYYY-MM-DD",
+            },
           },
           required: ["query"],
         },
@@ -375,7 +385,11 @@ export const notesTools: NativeTool[] = [
         ctx.userId,
         String(args.query),
         Number(args.k ?? 6),
-        ctx
+        ctx,
+        {
+          since: args.since ? String(args.since) : undefined,
+          until: args.until ? String(args.until) : undefined,
+        }
       );
     },
   },

@@ -79,28 +79,125 @@ export function personForOwner(
   );
 }
 
+const TEAM_SUFFIX = /(?:\s+(?:team|group|department|dept))+$/;
+
+/** "the Admin Support team" and "Admin Support" name the same unit. */
+export function normalizeTeamName(s: string): string {
+  return normalizeOrgName(s).replace(/^the\s+/, "").replace(TEAM_SUFFIX, "").trim();
+}
+
+/** Exact id or normalized name first, then a unique case-insensitive contains. */
+export function findUnit(
+  units: OrgUnit[],
+  query: string
+): { unit?: OrgUnit; ambiguous: OrgUnit[] } {
+  const raw = query.trim();
+  const q = normalizeTeamName(raw);
+  const active = units.filter((u) => u.status === "active");
+  if (!raw) return { ambiguous: [] };
+  const exact = active.filter((u) => u.id === raw || (q && normalizeTeamName(u.name) === q));
+  if (exact.length === 1) return { unit: exact[0], ambiguous: [] };
+  if (exact.length > 1) return { ambiguous: exact };
+  if (!q) return { ambiguous: [] };
+  const contains = active.filter((u) => normalizeTeamName(u.name).includes(q));
+  if (contains.length === 1) return { unit: contains[0], ambiguous: [] };
+  return { ambiguous: contains };
+}
+
+/** Active people placed in the unit or holding an active role there. */
+export function unitMembers(dir: OrgDirectory, unitId: string): OrgPerson[] {
+  const roleHolders = new Set(
+    dir.roles.filter((r) => r.status === "active" && r.unitId === unitId).map((r) => r.personId)
+  );
+  return dir.people.filter(
+    (p) => p.status === "active" && (p.unitId === unitId || roleHolders.has(p.id))
+  );
+}
+
+export function formatTeamLine(unit: OrgUnit, members: OrgPerson[], parentName?: string): string {
+  const roster = members.map((p) => `${p.displayName}${p.title ? ` (${p.title})` : ""}`);
+  return (
+    `Team ${unit.name}${parentName ? ` under ${parentName}` : ""}. Should: ${unit.purpose || "—"}` +
+    ` Members: ${roster.length ? roster.join(", ") : "none listed"}.`
+  );
+}
+
+const SEARCH_STOPWORDS = new Set(
+  (
+    "a an and are as at be about by can could did do does for from has have he her his how i in is it its " +
+    "me my of on or our responsible handle handles handling owns own owner owning should she supposed tell " +
+    "that the their them they this to us was we were what whats when where which who whom whose why will " +
+    "with work works working would you your team group department dept find show look up lookup"
+  ).split(" ")
+);
+
+function searchTokens(query: string): string[] {
+  return normalizeOrgName(query)
+    .split(/[^a-z0-9@.'-]+/)
+    .map((t) => t.replace(/^[.'-]+|[.'-]+$/g, ""))
+    .filter((t) => t.length > 1 && !SEARCH_STOPWORDS.has(t));
+}
+
+function words(text: string): string[] {
+  return normalizeOrgName(text).split(/[^a-z0-9@.'-]+/).filter(Boolean);
+}
+
+/** Every token starts some word of the text ("budget" finds "budgets"). */
+function allTokensPrefix(tokens: string[], text: string): boolean {
+  const ws = words(text);
+  return tokens.every((t) => ws.some((w) => w.startsWith(t)));
+}
+
+/**
+ * Stopwords are dropped, so "what is Val supposed to own" searches for "val".
+ * Exact name, alias, or id matches rank ahead of mandate and purpose matches.
+ */
 export function searchOrgDirectory(dir: OrgDirectory, query: string): {
   people: OrgPerson[];
   units: OrgUnit[];
   roles: OrgRole[];
+  unitMembers: Record<string, OrgPerson[]>;
 } {
-  const q = normalizeOrgName(query);
-  if (!q) return { people: [], units: [], roles: [] };
-  const units = dir.units.filter(
-    (u) => u.status === "active" && (normalizeOrgName(u.name).includes(q) || normalizeOrgName(u.purpose).includes(q))
+  const tokens = searchTokens(query);
+  if (!tokens.length) return { people: [], units: [], roles: [], unitMembers: {} };
+  const phrase = tokens.join(" ");
+  const rank = <T>(rows: { row: T; score: number }[]) =>
+    rows.filter((r) => r.score > 0).sort((a, b) => b.score - a.score).map((r) => r.row);
+
+  const units = rank(
+    dir.units
+      .filter((u) => u.status === "active")
+      .map((u) => {
+        const name = normalizeTeamName(u.name);
+        if (u.id === query.trim() || name === normalizeTeamName(phrase)) return { row: u, score: 3 };
+        if (allTokensPrefix(tokens, u.name)) return { row: u, score: 2 };
+        return { row: u, score: allTokensPrefix(tokens, `${u.name} ${u.purpose}`) ? 1 : 0 };
+      })
   );
-  const people = dir.people.filter((p) => {
-    if (p.status !== "active") return false;
-    const blob = [p.displayName, p.title, p.mandate, p.entraId, ...p.aliases].join(" ");
-    return normalizeOrgName(blob).includes(q);
-  });
+
+  const people = rank(
+    dir.people
+      .filter((p) => p.status === "active")
+      .map((p) => {
+        const names = [p.displayName, ...p.aliases].map(normalizeOrgName);
+        if (names.includes(phrase) || p.entraId?.toLowerCase() === phrase) return { row: p, score: 4 };
+        const nameWords = new Set(names.flatMap(words));
+        if (tokens.some((t) => nameWords.has(t))) return { row: p, score: 3 };
+        if (allTokensPrefix(tokens, names.join(" "))) return { row: p, score: 2 };
+        const blob = [p.displayName, p.title, p.mandate, p.entraId, ...p.aliases].join(" ");
+        return { row: p, score: allTokensPrefix(tokens, blob) ? 1 : 0 };
+      })
+  );
+
   const personIds = new Set(people.map((p) => p.id));
-  const roles = dir.roles.filter((r) => {
-    if (r.status !== "active") return false;
-    if (personIds.has(r.personId)) return true;
-    return normalizeOrgName(`${r.title} ${r.mandate}`).includes(q);
-  });
-  return { people, units, roles };
+  const roles = dir.roles.filter(
+    (r) =>
+      r.status === "active" &&
+      (personIds.has(r.personId) || allTokensPrefix(tokens, `${r.title} ${r.mandate}`))
+  );
+  const members: Record<string, OrgPerson[]> = {};
+  for (const u of units) members[u.id] = unitMembers(dir, u.id);
+  return { people, units, roles, unitMembers: members };
 }
 
 export function compactOrgPrompt(dir: OrgDirectory, cap = ORG_PROMPT_CAP): string {

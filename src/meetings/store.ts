@@ -326,21 +326,52 @@ export async function claimTranscript(
   }
 }
 
-export async function searchMeetings(queryEmbedding: number[], k = 8): Promise<MeetingDoc[]> {
-  const { resources } = await meetingsCol().items
-    .query({
-      query: `
+/** ISO bounds on startAt; a date-only until covers that whole day. */
+export interface MeetingDateRange {
+  since?: string;
+  until?: string;
+}
+
+export function buildMeetingSearchQuery(
+  queryEmbedding: number[],
+  k = 8,
+  range: MeetingDateRange = {}
+): { query: string; parameters: { name: string; value: string | number | number[] }[] } {
+  const parameters: { name: string; value: string | number | number[] }[] = [
+    { name: "@k", value: k },
+    { name: "@qv", value: queryEmbedding },
+  ];
+  const where: string[] = [];
+  if (range.since) {
+    where.push("c.startAt >= @since");
+    parameters.push({ name: "@since", value: range.since });
+  }
+  if (range.until) {
+    where.push("c.startAt <= @until");
+    parameters.push({
+      name: "@until",
+      value: /^\d{4}-\d{2}-\d{2}$/.test(range.until) ? `${range.until}T23:59:59.999Z` : range.until,
+    });
+  }
+  return {
+    query: `
         SELECT TOP @k c.id, c.organizerId, c.organizerName, c.title, c.summary,
                c.decisions, c.actions, c.risks, c.openQuestions, c.attendees,
                c.categories, c.startAt, c.createdAt, c.path,
                VectorDistance(c.embedding, @qv) AS score
-        FROM c
+        FROM c${where.length ? `\n        WHERE ${where.join(" AND ")}` : ""}
         ORDER BY VectorDistance(c.embedding, @qv)`,
-      parameters: [
-        { name: "@k", value: k },
-        { name: "@qv", value: queryEmbedding },
-      ],
-    })
+    parameters,
+  };
+}
+
+export async function searchMeetings(
+  queryEmbedding: number[],
+  k = 8,
+  range: MeetingDateRange = {}
+): Promise<MeetingDoc[]> {
+  const { resources } = await meetingsCol().items
+    .query(buildMeetingSearchQuery(queryEmbedding, k, range))
     .fetchAll();
   return resources as MeetingDoc[];
 }

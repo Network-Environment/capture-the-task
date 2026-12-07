@@ -1,8 +1,9 @@
 import { embed } from "../services/router";
-import { canViewMeetings, denyMeetings } from "./access";
+import { denyMeetings, ensureMeetingViewerAccess } from "./access";
 import { formatMeetingActions, isGenericActionAsk, pickMeetingForActions, pickTranscriptForActions } from "./actions";
 import { processAvailableTranscript } from "./ingest";
-import { listOpenCommitments, searchMeetings, upsertCommitment, claimTranscript, findMeetingByTranscript, listTranscriptAvailability, recentMeetingsWithActions, setTranscriptAvailabilityStatus } from "./store";
+import { listOpenCommitments, searchMeetings, upsertCommitment, claimTranscript, findMeetingByTranscript, listTranscriptAvailability, recentMeetingsWithActions, setTranscriptAvailabilityStatus, type MeetingDateRange } from "./store";
+import { listOrgDirectory } from "../org/store";
 import type { CommitmentDoc } from "./types";
 import type { ActivityAttribution } from "../services/activityLog";
 import { projectCommitment } from "../graph/project";
@@ -30,18 +31,49 @@ function isOverdue(c: CommitmentDoc, now = Date.now()): boolean {
   return Number.isFinite(t) && t < now;
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/** Accepts YYYY-MM-DD or a full ISO timestamp; anything else is an error message. */
+export function parseMeetingDateRange(
+  since?: string,
+  until?: string
+): MeetingDateRange | { error: string } {
+  const range: MeetingDateRange = {};
+  for (const [name, raw] of [["since", since], ["until", until]] as const) {
+    const value = raw?.trim();
+    if (!value) continue;
+    if (!ISO_DATE.test(value) || !Number.isFinite(Date.parse(value))) {
+      return { error: `${name} must be an ISO date such as 2026-12-01.` };
+    }
+    range[name] = value;
+  }
+  if (range.since && range.until && range.since.slice(0, 10) > range.until.slice(0, 10)) {
+    return { error: "since must be on or before until." };
+  }
+  return range;
+}
+
 export async function recallMeetings(
   userId: string,
   query: string,
   k = 6,
-  attribution: Partial<ActivityAttribution> = {}
+  attribution: Partial<ActivityAttribution> = {},
+  dates: { since?: string; until?: string } = {}
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
+  const range = parseMeetingDateRange(dates.since, dates.until);
+  if ("error" in range) return range.error;
   const hits = await searchMeetings(
     await embed(query, { ...attribution, trigger: "meeting_recall" }),
-    k
+    k,
+    range
   );
-  if (!hits.length) return "No matching meetings in the 90-day index.";
+  if (!hits.length) {
+    const window = range.since || range.until
+      ? ` between ${range.since ?? "the start"} and ${range.until ?? "now"}`
+      : "";
+    return `No matching meetings in the 90-day index${window}.`;
+  }
   return hits.map(fmtMeeting).join("\n---\n");
 }
 
@@ -50,7 +82,7 @@ export async function answerMeetingActions(
   query: string,
   attribution: Partial<ActivityAttribution> = {}
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const asked = query.trim();
   if (!asked) return "Say which meeting’s action items you want.";
 
@@ -116,14 +148,36 @@ export async function answerMeetingActions(
   }
 }
 
+const SELF_OWNER = /^(me|my|mine|self|myself)$/i;
+
+/** The requester's own commitments: their Entra id, or their org person id. */
+async function ownCommitmentFilter(userId: string): Promise<(c: CommitmentDoc) => boolean> {
+  const id = userId.toLowerCase();
+  const personId = await listOrgDirectory()
+    .then((dir) => dir.people.find((p) => p.status === "active" && p.entraId?.toLowerCase() === id)?.id)
+    .catch((err) => {
+      console.error("[meetings] org directory read failed for own commitments:", err);
+      return undefined;
+    });
+  return (c) =>
+    c.ownerId?.toLowerCase() === id ||
+    c.ownerKey === id ||
+    (!!personId && (c.personId === personId || c.ownerKey === `person:${personId}`));
+}
+
+/** Anyone may list their own commitments; another owner or everyone needs viewer access. */
 export async function listFollowThrough(userId: string, owner?: string): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  const self = !!owner && SELF_OWNER.test(owner.trim());
+  if (!self && !(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const key = owner?.toLowerCase();
+  const match = self
+    ? await ownCommitmentFilter(userId)
+    : (c: CommitmentDoc) => !key || c.ownerKey.includes(key) || c.ownerName.toLowerCase().includes(key);
   const open = await listOpenCommitments();
   const rows = open
-    .filter((c) => !key || c.ownerKey.includes(key) || c.ownerName.toLowerCase().includes(key))
+    .filter(match)
     .sort((a, b) => Number(isOverdue(b)) - Number(isOverdue(a)));
-  if (!rows.length) return "No open commitments.";
+  if (!rows.length) return self ? "You have no open commitments." : "No open commitments.";
   return rows
     .map((c) => {
       const flag = isOverdue(c) ? "OVERDUE" : "open";
@@ -133,7 +187,7 @@ export async function listFollowThrough(userId: string, owner?: string): Promise
 }
 
 export async function markCommitmentDone(userId: string, idOrText: string): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const open = await listOpenCommitments();
   const q = idOrText.toLowerCase();
   const hit = open.find((c) => c.id === idOrText || c.text.toLowerCase().includes(q));

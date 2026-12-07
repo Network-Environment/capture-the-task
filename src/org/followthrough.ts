@@ -1,4 +1,5 @@
 import type { OrgDirectory, OrgPerson } from "./types";
+import { unitMembers } from "./resolve";
 import {
   personWorkload,
   type PersonWorkload,
@@ -78,7 +79,7 @@ export function peopleInScope(
 ): OrgPerson[] {
   const active = dir.people.filter((person) => person.status === "active");
   if (scope.kind === "all") return active;
-  if (scope.kind === "team") return active.filter((person) => person.unitId === scope.unitId);
+  if (scope.kind === "team") return unitMembers(dir, scope.unitId);
   const directIds = new Set(
     active
       .filter((person) => person.managerPersonId === scope.managerPersonId)

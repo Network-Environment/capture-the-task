@@ -1,5 +1,5 @@
-import { canViewMeetings, denyMeetings, syncMeetingViewersFromDirectory } from "../meetings/access";
-import { compactOrgPrompt, newOrgId, resolvePerson, searchOrgDirectory } from "./resolve";
+import { denyMeetings, ensureMeetingViewerAccess, syncMeetingViewersFromDirectory } from "../meetings/access";
+import { compactOrgPrompt, findUnit, formatTeamLine, newOrgId, resolvePerson, searchOrgDirectory } from "./resolve";
 import type {
   CapacityStatus,
   ExecutionQueue,
@@ -187,7 +187,7 @@ export async function rememberOrgPreference(
     source?: PrefSource;
   }
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   const person = resolvePerson(dir.people, { ownerId: input.person, ownerName: input.person });
   if (!person) return `No org person matching "${input.person}".`;
@@ -230,7 +230,7 @@ export async function rememberOrgResponsibility(
     source?: PrefSource;
   }
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   const person = resolvePerson(dir.people, { ownerId: input.person, ownerName: input.person });
   if (!person) return `No org person matching "${input.person}".`;
@@ -282,14 +282,9 @@ export async function rememberOrgResponsibility(
   const roleTitle = input.roleTitle?.trim();
   if (roleTitle) {
     const unitName = input.roleUnit?.trim();
-    const unit = unitName
-      ? dir.units.find(
-          (row) =>
-            row.status === "active" &&
-            (row.id === unitName || row.name.toLowerCase() === unitName.toLowerCase())
-        )
-      : undefined;
-    if (unitName && !unit) return `No org team matching "${unitName}".`;
+    const found = unitName ? findUnit(dir.units, unitName) : undefined;
+    const unit = found?.unit;
+    if (unitName && found && !unit) return noTeamMessage(unitName, found.ambiguous);
     const hat = applyHat(
       dir.roles,
       person.id,
@@ -368,8 +363,8 @@ export async function orgCounts(): Promise<{ people: number; units: number; role
 }
 
 export async function orgPromptBlock(userId: string): Promise<string> {
-  if (!canViewMeetings(userId)) return "";
   try {
+    if (!(await ensureMeetingViewerAccess(userId))) return "";
     return compactOrgPrompt(await listOrgDirectory());
   } catch (err) {
     console.error("[org] prompt block failed (non-fatal):", err);
@@ -378,7 +373,7 @@ export async function orgPromptBlock(userId: string): Promise<string> {
 }
 
 export async function lookupOrg(userId: string, query: string): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   const hits = searchOrgDirectory(dir, query);
   if (!hits.people.length && !hits.units.length && !hits.roles.length) {
@@ -388,7 +383,7 @@ export async function lookupOrg(userId: string, query: string): Promise<string> 
   const personName = (id?: string) => dir.people.find((p) => p.id === id)?.displayName;
   const lines: string[] = [];
   for (const u of hits.units.slice(0, 8)) {
-    lines.push(`Team ${u.name}${u.parentId ? ` under ${unitName(u.parentId) ?? u.parentId}` : ""}. Should: ${u.purpose || "—"}`);
+    lines.push(formatTeamLine(u, hits.unitMembers[u.id] ?? [], unitName(u.parentId) ?? u.parentId));
   }
   for (const p of hits.people.slice(0, 8)) {
     const load = await personWorkload(p.id);
@@ -414,30 +409,32 @@ export async function lookupOrg(userId: string, query: string): Promise<string> 
 }
 
 export async function listWorkload(userId: string, owner: string): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   const person = resolvePerson(dir.people, { ownerId: owner, ownerName: owner });
   if (!person) return `No org person matching "${owner}".`;
   return formatWorkload(person, await personWorkload(person.id));
 }
 
+function noTeamMessage(team: string, ambiguous: OrgUnit[]): string {
+  if (!ambiguous.length) return `No org team matching "${team}".`;
+  return `Several org teams match "${team}": ${ambiguous.map((u) => u.name).join(", ")}. Say which one.`;
+}
+
 export async function listOrgWorkload(
   userId: string,
   input: { team?: string; manager?: string } = {}
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   let scope:
     | { kind: "all" }
     | { kind: "team"; unitId: string }
     | { kind: "manager"; managerPersonId: string } = { kind: "all" };
   if (input.team) {
-    const q = input.team.trim().toLowerCase();
-    const unit = dir.units.find(
-      (row) => row.status === "active" && (row.id === input.team || row.name.toLowerCase() === q)
-    );
-    if (!unit) return `No org team matching "${input.team}".`;
-    scope = { kind: "team", unitId: unit.id };
+    const found = findUnit(dir.units, input.team);
+    if (!found.unit) return noTeamMessage(input.team, found.ambiguous);
+    scope = { kind: "team", unitId: found.unit.id };
   } else if (input.manager) {
     const manager = resolvePerson(dir.people, {
       ownerId: input.manager,
@@ -453,19 +450,16 @@ export async function findAtRiskWork(
   userId: string,
   input: { team?: string; manager?: string } = {}
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   let scope:
     | { kind: "all" }
     | { kind: "team"; unitId: string }
     | { kind: "manager"; managerPersonId: string } = { kind: "all" };
   if (input.team) {
-    const q = input.team.trim().toLowerCase();
-    const unit = dir.units.find(
-      (row) => row.status === "active" && (row.id === input.team || row.name.toLowerCase() === q)
-    );
-    if (!unit) return `No org team matching "${input.team}".`;
-    scope = { kind: "team", unitId: unit.id };
+    const found = findUnit(dir.units, input.team);
+    if (!found.unit) return noTeamMessage(input.team, found.ambiguous);
+    scope = { kind: "team", unitId: found.unit.id };
   } else if (input.manager) {
     const manager = resolvePerson(dir.people, {
       ownerId: input.manager,
@@ -481,7 +475,7 @@ export async function assessAssignment(
   userId: string,
   input: { owner: string; title: string; detail?: string }
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   const person = resolvePerson(dir.people, { ownerId: input.owner, ownerName: input.owner });
   if (!person) return `No org person matching "${input.owner}".`;
@@ -509,7 +503,7 @@ export async function suggestAssignee(
   userId: string,
   input: { title: string; detail?: string; effort?: 1 | 2 | 3 | 5 | 8 }
 ): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   const dir = await listOrgDirectory();
   const active = dir.people.filter((person) => person.status === "active");
   const workloads = new Map(

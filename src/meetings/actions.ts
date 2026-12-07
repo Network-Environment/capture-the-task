@@ -4,7 +4,7 @@ import type { MeetingAction, MeetingDoc, TranscriptAvailabilityDoc } from "./typ
 const FILLER =
   /\b(action items?|actions|commitments?|committed|due dates?|deadlines?|who owns|owners?|assigned|follow[- ]?ups?|from the meeting|the meeting|what are|what were|what is|tell me|please|about|give me|show me|list)\b/gi;
 
-const TIME_WORD = /^(today|yesterday|last|latest|recent|morning|afternoon|week|the|and|for|from|with|that|this)$/i;
+const TIME_WORD = /^(today|yesterday|last|latest|recent|morning|afternoon|week|the|and|for|from|with|that|this|meeting|meetings)$/i;
 
 export function actionAskWords(query: string): string[] {
   return query
@@ -49,13 +49,14 @@ function newestMeeting(meetings: MeetingDoc[]): MeetingDoc | undefined {
 
 export function pickMeetingForActions(query: string, meetings: MeetingDoc[]): MeetingDoc | undefined {
   if (!meetings.length) return undefined;
-  if (isGenericActionAsk(query)) return newestMeeting(meetings);
+  const asked = actionAskWords(query).join(" ");
+  if (!asked) return newestMeeting(meetings);
   let best: { meeting: MeetingDoc; score: number } | undefined;
   for (const meeting of meetings) {
     const blob = [meeting.title, meeting.summary, ...(meeting.actions ?? []).map((action) => action.text)]
       .filter(Boolean)
       .join(" ");
-    const score = Math.max(overlapScore(query, meeting.title), overlapScore(query, blob));
+    const score = Math.max(overlapScore(asked, meeting.title), overlapScore(asked, blob));
     if (!best || score > best.score) best = { meeting, score };
   }
   if (!best || best.score < 0.34) return undefined;
@@ -72,11 +73,12 @@ export function pickTranscriptForActions(
 ): TranscriptAvailabilityDoc | undefined {
   const usable = docs.filter((doc) => doc.status !== "skipped_short");
   if (!usable.length) return undefined;
-  if (isGenericActionAsk(query)) return newestTranscript(usable);
+  const asked = actionAskWords(query).join(" ");
+  if (!asked) return newestTranscript(usable);
   let best: { doc: TranscriptAvailabilityDoc; score: number } | undefined;
   for (const doc of usable) {
     const blob = [doc.titleHint, doc.organizerName].filter(Boolean).join(" ");
-    const score = overlapScore(query, blob);
+    const score = overlapScore(asked, blob);
     if (!best || score > best.score) best = { doc, score };
   }
   if (!best || best.score < 0.34) return undefined;
