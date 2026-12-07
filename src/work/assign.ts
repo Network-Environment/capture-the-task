@@ -1,4 +1,4 @@
-import { canViewMeetings, denyMeetings } from "../meetings/access";
+import { denyMeetings, ensureMeetingViewerAccess } from "../meetings/access";
 import { upsertCommitment, listOpenCommitments } from "../meetings/store";
 import type { CommitmentDoc } from "../meetings/types";
 import { projectCommitment } from "../graph/project";
@@ -72,7 +72,7 @@ export async function assignFromCommitment(c: CommitmentDoc): Promise<WorkAssign
 }
 
 export async function assignWorkForUser(userId: string, input: AssignWorkInput): Promise<string> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   try {
     const work = await assignWork({ ...input, requesterUserId: input.requesterUserId ?? userId });
     const dir = await listOrgDirectory();

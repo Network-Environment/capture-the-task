@@ -14,7 +14,8 @@ test("reply style is channel-specific and offers the email follow-up", () => {
   assert.match(teams, /•/);
   for (const block of [sms, teams]) {
     assert.match(block, /email me this/);
-    assert.match(block, /Never invent one/);
+    assert.match(block, /to: "me"/);
+    assert.match(block, /Never invent an address/);
   }
   assert.equal(channelStyleBlock(undefined), "");
 });

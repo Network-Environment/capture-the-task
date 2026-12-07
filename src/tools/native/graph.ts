@@ -5,7 +5,7 @@ import { graphEnabled, graphWritesEnabled, getGraphNode, patchGraphNode, putGrap
 import { deterministicGraphId } from "../../graph/validation";
 import type { GraphEdgeType, GraphNodeStatus } from "../../graph/types";
 import { createProposedTimeline, explainGraphTimeline, type TimelineTaskInput } from "../../graph/timeline";
-import { canViewMeetings, denyMeetings } from "../../meetings/access";
+import { denyMeetings, ensureMeetingViewerAccess } from "../../meetings/access";
 import { presentToolResult, parseEffort } from "./shared";
 
 export const graphTools: NativeTool[] = [
@@ -32,7 +32,7 @@ export const graphTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       if (!graphEnabled()) return presentToolResult(ctx, GRAPH_DISABLED);
       const graph = await searchExecutionGraph(
         String(args.query ?? ""),
@@ -80,7 +80,7 @@ export const graphTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       if (!graphEnabled()) return presentToolResult(ctx, GRAPH_DISABLED);
       return await explainGraphTimeline(ctx.userId, {
         projectId: String(args.projectId ?? ""),
@@ -129,7 +129,7 @@ export const graphTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       if (!graphWritesEnabled()) {
         return presentToolResult(ctx, GRAPH_WRITES_OFF);
       }
@@ -164,7 +164,7 @@ export const graphTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       if (!graphWritesEnabled()) return presentToolResult(ctx, GRAPH_WRITES_OFF);
       const ownerPersonId = args.ownerPersonId
         ? normalizePersonGraphId(String(args.ownerPersonId))
@@ -222,7 +222,7 @@ export const graphTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       if (!graphWritesEnabled()) return presentToolResult(ctx, GRAPH_WRITES_OFF);
       const ownerPersonId = args.ownerPersonId
         ? normalizePersonGraphId(String(args.ownerPersonId))
@@ -311,7 +311,7 @@ export const graphTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       if (!graphWritesEnabled()) return presentToolResult(ctx, GRAPH_WRITES_OFF);
       const current = await getGraphNode(String(args.id ?? ""), ctx.userId);
       if (!current) return "Graph item not found.";
@@ -379,7 +379,7 @@ export const graphTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       if (!graphWritesEnabled()) return presentToolResult(ctx, GRAPH_WRITES_OFF);
       const edge = await putGraphEdge(
         {

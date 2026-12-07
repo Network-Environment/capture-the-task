@@ -10,7 +10,7 @@ import { upsertMemoryProfile, memoryFactsEnabled } from "../../memory/store";
 import { canWriteOrgBank, userBankId } from "../../memory/banks";
 import { SEARCH_CAP_CONTINUATION, isPerMessageSearchCap, recordCapabilityGap } from "../../services/capabilityGap";
 import { graphEnabled, graphWritesEnabled } from "../../graph/store";
-import { canViewMeetings, denyMeetings } from "../../meetings/access";
+import { denyMeetings, ensureMeetingViewerAccess } from "../../meetings/access";
 import { formatUserGuide, USER_GUIDE_TOPICS } from "../../services/userGuide";
 import { setPendingClarification } from "../../services/session";
 
@@ -111,7 +111,7 @@ export const notesTools: NativeTool[] = [
       return formatUserGuide(args.topic ? String(args.topic) : "overview", {
         channel: ctx.channel,
         scope: ctx.authorization?.channel.scope,
-        canViewMeetings: canViewMeetings(ctx.userId),
+        canViewMeetings: await ensureMeetingViewerAccess(ctx.userId),
         graphEnabled: graphEnabled(),
         graphWritesEnabled: graphWritesEnabled(),
       });

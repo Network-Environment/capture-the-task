@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canViewMeetings, denyMeetings } from "../meetings/access";
+import { denyMeetings, ensureMeetingViewerAccess } from "../meetings/access";
 import { listOrgDirectory } from "../org/store";
 import { personForOwner } from "../org/resolve";
 import { graphAppJson } from "../work/graphApp";
@@ -46,7 +46,7 @@ function newItemId(): string {
 }
 
 async function requireViewer(userId: string): Promise<string | undefined> {
-  if (!canViewMeetings(userId)) return denyMeetings();
+  if (!(await ensureMeetingViewerAccess(userId))) return denyMeetings();
   return undefined;
 }
 

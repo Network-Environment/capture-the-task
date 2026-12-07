@@ -278,7 +278,7 @@ export async function interpretIntent(
     {
       role: "system",
       content:
-        INTENT_SYSTEM.replace("{{TODAY}}", new Date().toISOString().slice(0, 10)) +
+        INTENT_SYSTEM.replace("Today is {{TODAY}}.", todayPromptLine()) +
         INTENT_EXAMPLES +
         "\nEnabled read capabilities (the downstream agent chooses among these; you only classify intent):\n" +
         readCapabilities,
@@ -474,8 +474,8 @@ export function setRunAgentForTests(
 export function channelStyleBlock(channel: string | undefined): string {
   const emailOffer =
     'If the full answer is longer than this, end with: Reply "email me this" for the full version. ' +
-    'When they reply that, send the previous answer with send_mail to their own address. ' +
-    "If you do not have their address, ask once for it. Never invent one.";
+    'When they reply that, send the previous answer with send_mail using to: "me"; ' +
+    "the tool resolves their own address. Never invent an address.";
   if (channel === "imessage") {
     return (
       "\n\nReply style (plain-text text message): no markdown, tables, headers, or links. " +

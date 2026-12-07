@@ -2,7 +2,7 @@
 import type { NativeTool } from "../types";
 import { listFollowThrough, markCommitmentDone } from "../../meetings/recall";
 import { assessAssignment, findAtRiskWork, listOrgWorkload, listWorkload, lookupOrg, rememberOrgPreference, rememberOrgResponsibility, suggestAssignee } from "../../org/store";
-import { canViewMeetings, denyMeetings } from "../../meetings/access";
+import { denyMeetings, ensureMeetingViewerAccess } from "../../meetings/access";
 import { assignWorkForUser, completeWork, nudgeWork } from "../../work/assign";
 import { applyCheckInUpdates, proposeCheckInUpdates, sendFollowthroughBriefings, type CheckInUpdate } from "../../org/checkins";
 import { parseEffort } from "./shared";
@@ -102,7 +102,7 @@ export const teamTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       return await nudgeWork(String(args.idOrTitle ?? ""));
     },
   },
@@ -122,7 +122,7 @@ export const teamTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       return await completeWork(String(args.idOrTitle ?? ""), ctx.userId);
     },
   },
@@ -324,7 +324,7 @@ export const teamTools: NativeTool[] = [
       },
     },
     handler: async (ctx, args) => {
-      if (!canViewMeetings(ctx.userId)) return denyMeetings();
+      if (!(await ensureMeetingViewerAccess(ctx.userId))) return denyMeetings();
       return await sendFollowthroughBriefings(ctx.userId, {
         team: args.team ? String(args.team) : undefined,
         manager: args.manager ? String(args.manager) : undefined,
