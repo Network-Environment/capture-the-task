@@ -143,7 +143,12 @@ export async function getGraphUserToken(context: TurnContext): Promise<string> {
   return ensureGraphUserToken(context);
 }
 
-/** The requester's Teams sign-in, usable from any channel that maps to the same user. */
+/**
+ * The requester's Teams sign-in, usable from any channel that maps to the same user.
+ * Lazy and silent: nothing is looked up until a Graph tool or createTask needs a
+ * token, and a missing token throws GraphSignInRequired instead of sending a
+ * Teams card on a turn that arrived over another channel.
+ */
 export async function graphAccessForUser(
   adapter: CloudAdapter,
   botAppId: string,
@@ -158,24 +163,26 @@ export async function graphAccessForUser(
   const stored = await getConversationRef(userId, "teams");
   const ref = stored?.teamsRef;
   if (!botAppId || !ref?.user?.id) return undefined;
-  try {
-    let token = "";
+  let cached: string | undefined;
+  const getGraphToken = async (): Promise<string> => {
+    if (cached) return cached;
+    let token: string | undefined;
     await adapter.continueConversationAsync(
       botAppId,
       ref as Partial<ConversationReference>,
       async (ctx) => {
-        token = await getGraphUserToken(ctx);
+        token = await readStoredToken(ctx);
       }
     );
-    if (!token) return undefined;
-    return {
-      getGraphToken: async () => token,
-      createTask: (title, detail, due) => createTodoTaskWithToken(token, title, detail, due),
-    };
-  } catch (err) {
-    console.error("[graph] delegated token lookup failed:", err);
-    return undefined;
-  }
+    if (!token) throw new GraphSignInRequired();
+    cached = token;
+    return token;
+  };
+  return {
+    getGraphToken,
+    createTask: async (title, detail, due) =>
+      createTodoTaskWithToken(await getGraphToken(), title, detail, due),
+  };
 }
 
 export async function createTodoTaskWithToken(

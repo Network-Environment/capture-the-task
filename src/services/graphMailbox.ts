@@ -20,6 +20,25 @@ export function validEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
+const SELF_RECIPIENT = /^(me|self|myself)$/i;
+
+export function isSelfRecipient(value: string): boolean {
+  return SELF_RECIPIENT.test(value.trim());
+}
+
+/** A recipient the model may pass before resolution: an address, or the requester themselves. */
+export function validRecipient(value: string): boolean {
+  return validEmail(value) || isSelfRecipient(value);
+}
+
+/** `Name <address>` when both exist, so replies can be addressed. */
+export function formatMailbox(entry: { name?: string; address?: string } | undefined): string {
+  const name = entry?.name?.trim() ?? "";
+  const address = entry?.address?.trim() ?? "";
+  if (name && address && name.toLowerCase() !== address.toLowerCase()) return `${name} <${address}>`;
+  return name || address;
+}
+
 async function graphJson(
   token: string,
   url: string,
@@ -63,12 +82,26 @@ function formatMailHits(rows: MailHit[], empty: string): string {
       return [
         `Message: ${message.subject || "(no subject)"}`,
         `Id: ${message.id ?? "unknown"}`,
-        `From: ${from?.name || from?.address || "unknown"}`,
+        `From: ${formatMailbox(from) || "unknown"}`,
         `Received: ${message.receivedDateTime ?? "unknown"}`,
         `Preview: ${(message.bodyPreview ?? "").replace(/\s+/g, " ").slice(0, 280)}`,
       ].join("\n");
     })
     .join("\n---\n");
+}
+
+// Graph $search returns relevance order and rejects $orderby, so over-fetch and sort here.
+const SEARCH_FETCH_SIZE = 25;
+
+function receivedMs(message: MailHit): number {
+  return Date.parse(message.receivedDateTime ?? "") || 0;
+}
+
+/** Terms stay unquoted so Graph ANDs them and KQL like from:Morgan works; an unbalanced quote would break the query. */
+function searchTerms(query: string): string {
+  const q = query.trim();
+  const quotes = q.split('"').length - 1;
+  return (quotes % 2 ? q.replace(/"/g, "") : q).trim();
 }
 
 async function searchMailbox(
@@ -79,18 +112,19 @@ async function searchMailbox(
   fetchImpl: typeof fetch,
   empty: string
 ): Promise<string> {
-  const q = query.trim();
+  const q = searchTerms(query);
   if (!q) return "Mail search query was empty.";
   const url =
-    `${GRAPH}/${userPath}/messages?$search=${encodeURIComponent(`"${q}"`)}` +
-    `&$top=${bounded(limit)}&$select=id,subject,from,receivedDateTime,bodyPreview`;
+    `${GRAPH}/${userPath}/messages?$search=${encodeURIComponent(q)}` +
+    `&$top=${SEARCH_FETCH_SIZE}&$select=id,subject,from,receivedDateTime,bodyPreview`;
   const page = (await graphJson(
     token,
     url,
     { headers: { ConsistencyLevel: "eventual" } },
     fetchImpl
   )) as { value?: MailHit[] };
-  return formatMailHits(page.value ?? [], empty);
+  const newestFirst = [...(page.value ?? [])].sort((a, b) => receivedMs(b) - receivedMs(a));
+  return formatMailHits(newestFirst.slice(0, bounded(limit)), empty);
 }
 
 export async function searchMyMail(
@@ -127,16 +161,37 @@ export async function searchSharedMail(
   );
 }
 
+/** `me`, `self`, and `myself` mean the requester; resolved with the same token that sends. */
+async function resolveRecipient(
+  token: string,
+  to: string,
+  fetchImpl: typeof fetch
+): Promise<string | undefined> {
+  if (!isSelfRecipient(to)) return to;
+  const profile = (await graphJson(
+    token,
+    `${GRAPH}/me?$select=mail,userPrincipalName`,
+    {},
+    fetchImpl
+  )) as { mail?: string | null; userPrincipalName?: string | null };
+  const address = (profile.mail || profile.userPrincipalName || "").trim();
+  return validEmail(address) ? address : undefined;
+}
+
+const SELF_UNRESOLVED = "Could not find the requester's own email address.";
+
 export async function createMailDraft(
   token: string,
   draft: MailDraft,
   fetchImpl: typeof fetch = fetch
 ): Promise<string> {
-  const to = draft.to.trim();
+  const requested = draft.to.trim();
   const subject = draft.subject.trim();
   const body = draft.body.trim();
-  if (!validEmail(to)) return "A draft needs one recipient email address.";
+  if (!validRecipient(requested)) return "A draft needs one recipient email address.";
   if (!subject || !body) return "A draft needs a subject and a body.";
+  const to = await resolveRecipient(token, requested, fetchImpl);
+  if (!to) return SELF_UNRESOLVED;
   const created = (await graphJson(
     token,
     `${GRAPH}/me/messages`,
@@ -163,12 +218,14 @@ export async function sendMail(
     await graphJson(token, `${GRAPH}/me/messages/${encodeURIComponent(draftId)}/send`, { method: "POST" }, fetchImpl);
     return `Sent draft ${draftId} from the requester's mailbox.`;
   }
-  const to = args.to?.trim() ?? "";
+  const requested = args.to?.trim() ?? "";
   const subject = args.subject?.trim() ?? "";
   const body = args.body?.trim() ?? "";
-  if (!validEmail(to) || !subject || !body) {
+  if (!validRecipient(requested) || !subject || !body) {
     return "Sending needs a draft id, or a recipient, subject, and body.";
   }
+  const to = await resolveRecipient(token, requested, fetchImpl);
+  if (!to) return SELF_UNRESOLVED;
   await graphJson(
     token,
     `${GRAPH}/me/sendMail`,

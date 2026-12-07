@@ -1114,7 +1114,7 @@ resource graphConnection 'Microsoft.BotService/botServices/connections@2023-09-1
     serviceProviderId: '30dd229c-58e3-4a48-bdfd-91ec48eb906c'
     clientId: botAppId
     clientSecret: botAppPassword
-    scopes: 'Tasks.ReadWrite Calendars.ReadWrite Mail.ReadWrite Files.ReadWrite.All'
+    scopes: 'Tasks.ReadWrite Calendars.ReadWrite Mail.ReadWrite Mail.Send Mail.Read.Shared Files.ReadWrite.All'
     parameters: [
       { key: 'tenantId', value: tenant().tenantId }
       { key: 'tokenExchangeUrl', value: ' ' }

@@ -7,6 +7,12 @@ import { searchMyFiles, readMyFile, updateMyFile } from "../../services/graphFil
 import { createCalendarEvent, declineCalendarEvent, searchMyCalendar, updateCalendarEvent } from "../../services/graphCalendar";
 import { withGraph, graphToolFailure, presentToolResult } from "./shared";
 
+const SEARCH_QUERY_HELP =
+  'Words that must all appear, or KQL such as from:Morgan, subject:invoice, or from:Morgan commissioning';
+const SELF_RECIPIENT_HELP =
+  'Email address, or "me" for the requester themselves (resolved to their own address when it runs)';
+const SEND_MAIL_ARGS = "send_mail needs either draftId, or to, subject, and body.";
+
 export const m365Tools: NativeTool[] = [
   {
     effect: "read",
@@ -20,7 +26,10 @@ export const m365Tools: NativeTool[] = [
           "Search the requesting user's own live Outlook calendar for events in a date range. " +
           "Use this source for whether or when the requester met someone, event subjects, and attendees. " +
           "It does not judge a plan, recall stored work, or decide whether named work should move to a day. " +
-          "It does not read another person's mailbox or meeting transcript content.",
+          "It does not read another person's mailbox or meeting transcript content. " +
+          "Without end it returns only past events. For upcoming events (to find a meeting to move or decline, or for 'this week' or 'tomorrow'), " +
+          "pass a future end (and start if the window begins later); upcoming results list the soonest first. " +
+          "Output times are US Central, with attendee and organizer email addresses.",
         parameters: {
           type: "object",
           properties: {
@@ -33,8 +42,11 @@ export const m365Tools: NativeTool[] = [
               description: "Optional words that must appear in the calendar event subject",
             },
             start: { type: "string", description: "Optional ISO date/time range start" },
-            end: { type: "string", description: "Optional ISO date/time range end" },
-            limit: { type: "number", description: "Number of newest matching events, 1-10" },
+            end: {
+              type: "string",
+              description: "ISO date/time range end. Omit for past events only; set in the future to include upcoming events",
+            },
+            limit: { type: "number", description: "Number of matching events, 1-10" },
           },
         },
       },
@@ -152,11 +164,12 @@ export const m365Tools: NativeTool[] = [
       function: {
         name: "search_my_mail",
         description:
-          "Search the requester's own Outlook mailbox. Works on every channel after their one-time Microsoft sign-in. Returns subjects, ids, and previews. Does not open anyone else's mail.",
+          "Search the requester's own Outlook mailbox. Works on every channel after their one-time Microsoft sign-in. " +
+          "Returns the newest matches first, with subjects, ids, sender addresses, and previews. Does not open anyone else's mail.",
         parameters: {
           type: "object",
           properties: {
-            query: { type: "string" },
+            query: { type: "string", description: SEARCH_QUERY_HELP },
             limit: { type: "number" },
           },
           required: ["query"],
@@ -178,11 +191,12 @@ export const m365Tools: NativeTool[] = [
       function: {
         name: "search_shared_mail",
         description:
-          "Search the configured shared mailbox using the requester's Microsoft sign-in. Works on every channel. Returns subjects, ids, and previews. Does not open any other mailbox, and does not send.",
+          "Search the configured shared mailbox using the requester's Microsoft sign-in. Works on every channel. " +
+          "Returns the newest matches first, with subjects, ids, sender addresses, and previews. Does not open any other mailbox, and does not send.",
         parameters: {
           type: "object",
           properties: {
-            query: { type: "string" },
+            query: { type: "string", description: SEARCH_QUERY_HELP },
             limit: { type: "number" },
           },
           required: ["query"],
@@ -202,11 +216,12 @@ export const m365Tools: NativeTool[] = [
       type: "function",
       function: {
         name: "create_mail_draft",
-        description: "Create an unsent draft in the requester's mailbox. Waits for approval. Does not send.",
+        description:
+          'Create an unsent draft in the requester\'s mailbox. Waits for approval. Does not send. Use to: "me" to address the requester themselves.',
         parameters: {
           type: "object",
           properties: {
-            to: { type: "string" },
+            to: { type: "string", description: SELF_RECIPIENT_HELP },
             subject: { type: "string" },
             body: { type: "string" },
           },
@@ -231,19 +246,25 @@ export const m365Tools: NativeTool[] = [
       type: "function",
       function: {
         name: "send_mail",
-        description: "Send from the requester's mailbox, either an existing draft id or a new message. Waits for approval.",
+        description:
+          "Send from the requester's mailbox. Waits for approval. " +
+          "Pass either draftId alone (an existing draft from create_mail_draft), or to, subject, and body for a new message. " +
+          'Use to: "me" to send to the requester themselves ("email me this"); never ask for their own address.',
         parameters: {
           type: "object",
           properties: {
-            draftId: { type: "string" },
-            to: { type: "string" },
-            subject: { type: "string" },
-            body: { type: "string" },
+            draftId: { type: "string", description: "Existing draft id; when set, to, subject, and body are ignored" },
+            to: { type: "string", description: `${SELF_RECIPIENT_HELP}. Required without draftId` },
+            subject: { type: "string", description: "Required without draftId" },
+            body: { type: "string", description: "Required without draftId" },
           },
         },
       },
     },
     handler: async (ctx, args) => {
+      if (!args.draftId && !(args.to && args.subject && args.body)) {
+        return SEND_MAIL_ARGS;
+      }
       return await withGraph(ctx, MAIL_UNAVAILABLE, (token) =>
         sendMail(token, {
           draftId: args.draftId ? String(args.draftId) : undefined,

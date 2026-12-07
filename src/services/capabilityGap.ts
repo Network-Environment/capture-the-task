@@ -19,8 +19,20 @@ export const GRAPH_WRITES_OFF =
   "Execution graph writes are disabled during read-only rollout.";
 export const GRAPH_SIGN_IN_REQUIRED = "Microsoft 365 sign-in is required.";
 
-const SIGN_IN_FAILURE =
-  /user not signed in to Graph|no token client|Microsoft 365 sign-in is required|Microsoft 365 lookup failed:.*(?:not signed in|no token client)/i;
+// A 401 from our Graph services means the stored delegated token expired or was revoked.
+const SIGN_IN_FAILURE = new RegExp(
+  [
+    "user not signed in to Graph",
+    "no token client",
+    "Microsoft 365 sign-in is required",
+    "Microsoft 365 lookup failed:.*(?:not signed in|no token client)",
+    "\\bGraph (?:calendar|mail|files) 401\\b",
+    "\\bgraph (?:lists|create task): 401\\b",
+    "InvalidAuthenticationToken",
+    "Access token has expired",
+  ].join("|"),
+  "i"
+);
 
 export function isGraphSignInFailure(message: string): boolean {
   return message === GRAPH_SIGN_IN_REQUIRED || SIGN_IN_FAILURE.test(message);

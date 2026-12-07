@@ -1,5 +1,6 @@
 import { listOrgDirectory } from "../org/store";
 import { normalizeOrgName, resolvePerson } from "../org/resolve";
+import { formatMailbox } from "./graphMailbox";
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const DEFAULT_LOOKBACK_DAYS = 730;
@@ -56,8 +57,51 @@ function parsedDate(value: string | undefined, fallback: Date): Date {
   return parsed;
 }
 
+const OUTPUT_ZONE = "America/Chicago";
+const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const zoneFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: OUTPUT_ZONE,
+  weekday: "short",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+  timeZoneName: "short",
+});
+
+// Graph is asked for UTC and returns wall-clock text with no offset. Date.parse
+// would read that as server-local time, so the zone is pinned here.
+function graphDateTimeMs(value: GraphDateTime | undefined): number {
+  const text = value?.dateTime?.trim();
+  if (!text) return 0;
+  const parsed = Date.parse(HAS_OFFSET.test(text) ? text : `${text}Z`);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function eventTime(event: GraphEvent): number {
-  return Date.parse(event.start?.dateTime ?? "") || 0;
+  return graphDateTimeMs(event.start);
+}
+
+function formatEventTime(value: GraphDateTime | undefined): string {
+  const ms = graphDateTimeMs(value);
+  if (!ms) return "unknown";
+  const p: Record<string, string> = {};
+  for (const part of zoneFormat.formatToParts(new Date(ms))) p[part.type] = part.value;
+  return `${p.weekday} ${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.dayPeriod} ${p.timeZoneName}`;
+}
+
+function nameTokens(value: string): string[] {
+  return value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/** Every requested token appears as a whole word, in any order ("Adam" matches "Smith, Adam"). */
+function nameMatches(requested: string, participant: string): boolean {
+  const wanted = nameTokens(requested);
+  if (!wanted.length) return false;
+  const have = new Set(nameTokens(participant));
+  return wanted.every((token) => have.has(token));
 }
 
 function identityMatches(
@@ -71,9 +115,10 @@ function identityMatches(
     event.organizer?.emailAddress,
   ];
   return participants.some((participant) => {
-    const name = normalizeOrgName(participant?.name ?? "");
     const address = (participant?.address ?? "").trim().toLowerCase();
-    return names.includes(name) || addresses.includes(address);
+    if (address && addresses.includes(address)) return true;
+    const name = participant?.name ?? "";
+    return names.some((wanted) => nameMatches(wanted, name));
   });
 }
 
@@ -84,11 +129,16 @@ function keywordMatches(event: GraphEvent, keywords: string | undefined): boolea
   return query.split(" ").every((token) => subject.includes(token));
 }
 
-async function attendeeIdentity(attendee: string | undefined): Promise<{
-  names: string[];
-  addresses: string[];
-  ambiguity?: string;
-}> {
+/** Directory aliases can be email addresses; those match by address, not by name. */
+export function identityFromLabels(labels: string[]): CalendarIdentity {
+  const clean = labels.map(normalizeOrgName).filter(Boolean);
+  return {
+    names: clean.filter((label) => !label.includes("@")),
+    addresses: clean.filter((label) => label.includes("@")),
+  };
+}
+
+async function attendeeIdentity(attendee: string | undefined): Promise<CalendarIdentity> {
   const raw = attendee?.trim();
   if (!raw) return { names: [], addresses: [] };
   if (raw.includes("@")) {
@@ -98,10 +148,7 @@ async function attendeeIdentity(attendee: string | undefined): Promise<{
   const dir = await listOrgDirectory();
   const resolved = resolvePerson(dir.people, { ownerName: raw });
   if (resolved) {
-    return {
-      names: [resolved.displayName, ...resolved.aliases].map(normalizeOrgName),
-      addresses: [],
-    };
+    return identityFromLabels([resolved.displayName, ...resolved.aliases]);
   }
 
   const first = normalizeOrgName(raw).split(" ")[0];
@@ -141,10 +188,13 @@ export async function searchMyCalendar(
     30,
     Math.min(3650, Number(process.env.CALENDAR_LOOKBACK_DAYS) || DEFAULT_LOOKBACK_DAYS)
   );
-  const defaultStart = new Date(now.valueOf() - lookbackDays * 86_400_000);
-  const start = parsedDate(args.start, defaultStart);
+  const lookbackStart = new Date(now.valueOf() - lookbackDays * 86_400_000);
+  const windowed = Boolean(args.end);
   const end = parsedDate(args.end, now);
+  const defaultStart = windowed && end > now ? now : lookbackStart;
+  const start = parsedDate(args.start, defaultStart);
   if (start >= end) throw new Error("Calendar start must be before end.");
+  const upcoming = windowed && start >= now;
 
   const query = new URLSearchParams({
     startDateTime: start.toISOString(),
@@ -160,7 +210,7 @@ export async function searchMyCalendar(
     const response = await fetchImpl(url, {
       headers: {
         Authorization: `Bearer ${token}`,
-        Prefer: 'outlook.timezone="Central Standard Time"',
+        Prefer: 'outlook.timezone="UTC"',
       },
       signal: AbortSignal.timeout(15_000),
     });
@@ -174,10 +224,10 @@ export async function searchMyCalendar(
 
   const matches = events
     .filter((event) => !event.isCancelled)
-    .filter((event) => eventTime(event) <= now.valueOf())
+    .filter((event) => windowed || eventTime(event) <= now.valueOf())
     .filter((event) => identityMatches(event, identity.names, identity.addresses))
     .filter((event) => keywordMatches(event, args.keywords))
-    .sort((a, b) => eventTime(b) - eventTime(a))
+    .sort((a, b) => (upcoming ? eventTime(a) - eventTime(b) : eventTime(b) - eventTime(a)))
     .slice(0, boundedLimit(args.limit));
 
   if (!matches.length) {
@@ -186,16 +236,16 @@ export async function searchMyCalendar(
   return matches
     .map((event) => {
       const attendees = (event.attendees ?? [])
-        .map((item) => item.emailAddress?.name || item.emailAddress?.address)
+        .map((item) => formatMailbox(item.emailAddress))
         .filter(Boolean)
         .slice(0, 12)
         .join(", ");
       return [
         `Calendar event: ${event.subject || "(no subject)"}`,
         `Id: ${event.id}`,
-        `Start: ${event.start?.dateTime ?? "unknown"} (${event.start?.timeZone ?? "unknown timezone"})`,
-        `End: ${event.end?.dateTime ?? "unknown"} (${event.end?.timeZone ?? "unknown timezone"})`,
-        `Organizer: ${event.organizer?.emailAddress?.name || event.organizer?.emailAddress?.address || "unknown"}`,
+        `Start: ${formatEventTime(event.start)}`,
+        `End: ${formatEventTime(event.end)}`,
+        `Organizer: ${formatMailbox(event.organizer?.emailAddress) || "unknown"}`,
         `Attendees: ${attendees || "none listed"}`,
       ].join("\n");
     })

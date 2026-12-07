@@ -97,6 +97,8 @@ add_graph_scope() {
 add_graph_scope Tasks.ReadWrite
 add_graph_scope Calendars.ReadWrite
 add_graph_scope Mail.ReadWrite
+add_graph_scope Mail.Send
+add_graph_scope Mail.Read.Shared
 add_graph_scope Files.ReadWrite.All
 
 # Admin consent so users never see a consent wall in the OAuth card
