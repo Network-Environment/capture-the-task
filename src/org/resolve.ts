@@ -56,7 +56,12 @@ export function resolvePerson(
   return firstHits.length === 1 ? firstHits[0] : undefined;
 }
 
-const SELF_OWNER = /^(me|myself|mine|my account|my org account|assign to my org account)$/i;
+const SELF_REFERENCE = /^(me|my|mine|self|myself|my account|my org account|assign to my org account)$/i;
+
+/** "me", "myself", "my account" and the like name the requester. */
+export function isSelfReference(text: string): boolean {
+  return SELF_REFERENCE.test(text.trim());
+}
 
 /** A personal card belongs to the signed-in person, never to a guessed mailbox. */
 export function personForOwner(
@@ -70,7 +75,7 @@ export function personForOwner(
     resolvePerson(people, { ownerId: requester.userId }) ??
     resolvePerson(people, { ownerName: requester.displayName }) ??
     resolvePerson(people, { ownerName: requester.mail });
-  if (SELF_OWNER.test(requested)) return self();
+  if (isSelfReference(requested)) return self();
   return (
     resolvePerson(people, { ownerId: requested, ownerName: requested }) ??
     (requester.mail && normalizeOrgName(requested) === normalizeOrgName(requester.mail)
@@ -86,7 +91,12 @@ export function normalizeTeamName(s: string): string {
   return normalizeOrgName(s).replace(/^the\s+/, "").replace(TEAM_SUFFIX, "").trim();
 }
 
-/** Exact id or normalized name first, then a unique case-insensitive contains. */
+const UNIT_PREFIX_MIN = 3;
+
+/**
+ * Exact id or normalized name first, then a unique word-prefix match.
+ * Callers write responsibilities to the result, so "it" must not land on Facilities.
+ */
 export function findUnit(
   units: OrgUnit[],
   query: string
@@ -98,10 +108,12 @@ export function findUnit(
   const exact = active.filter((u) => u.id === raw || (q && normalizeTeamName(u.name) === q));
   if (exact.length === 1) return { unit: exact[0], ambiguous: [] };
   if (exact.length > 1) return { ambiguous: exact };
-  if (!q) return { ambiguous: [] };
-  const contains = active.filter((u) => normalizeTeamName(u.name).includes(q));
-  if (contains.length === 1) return { unit: contains[0], ambiguous: [] };
-  return { ambiguous: contains };
+  if (q.length < UNIT_PREFIX_MIN) return { ambiguous: [] };
+  const tokens = words(q);
+  if (!tokens.length) return { ambiguous: [] };
+  const prefixed = active.filter((u) => allTokensPrefix(tokens, normalizeTeamName(u.name)));
+  if (prefixed.length === 1) return { unit: prefixed[0], ambiguous: [] };
+  return { ambiguous: prefixed };
 }
 
 /** Active people placed in the unit or holding an active role there. */

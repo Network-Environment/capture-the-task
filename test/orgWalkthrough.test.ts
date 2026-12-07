@@ -7,7 +7,7 @@ import type { Container } from "@azure/cosmos";
 import { setViewerDirectoryLoaderForTests, syncMeetingViewersFromDirectory } from "../src/meetings/access";
 import { peopleInScope } from "../src/org/followthrough";
 import { parseOrgSeed, planOrgImport } from "../src/org/import";
-import { findUnit, normalizeTeamName, searchOrgDirectory, unitMembers } from "../src/org/resolve";
+import { findUnit, isSelfReference, normalizeTeamName, searchOrgDirectory, unitMembers } from "../src/org/resolve";
 import { listOrgWorkload, lookupOrg } from "../src/org/store";
 import type { OrgDirectory, OrgPerson, OrgRole, OrgUnit } from "../src/org/types";
 import { useCosmosContainerForTests } from "../src/services/cosmos";
@@ -56,7 +56,7 @@ describe("directory teams", () => {
     assert.equal(normalizeTeamName("Service"), "service");
   });
 
-  it("finds a unit by id, normalized name, or a unique contains", () => {
+  it("finds a unit by id, normalized name, or a unique word prefix", () => {
     assert.equal(findUnit(dir.units, "Admin Support team").unit?.id, "unt-admin-netenv");
     assert.equal(findUnit(dir.units, "unt-gra").unit?.id, "unt-gra");
     assert.equal(findUnit(dir.units, "operations").unit?.id, "unt-operations");
@@ -65,6 +65,36 @@ describe("directory teams", () => {
     assert.equal(admin.unit, undefined);
     assert.deepEqual(ids(admin.ambiguous), ["unt-admin-netenv", "unt-admin-ryalto"]);
     assert.deepEqual(findUnit(dir.units, "moon base"), { ambiguous: [] });
+  });
+
+  it("does not resolve short or mid-word fragments", () => {
+    const at = (id: string, name: string): OrgUnit => ({
+      id,
+      kind: "unit",
+      name,
+      purpose: "",
+      status: "active",
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+    });
+    const units = [at("unt-fac", "Facilities"), at("unt-adm", "Administration"), at("unt-it", "IT")];
+    assert.deepEqual(findUnit(units.slice(0, 2), "it"), { ambiguous: [] });
+    assert.deepEqual(findUnit(units.slice(0, 2), "ad"), { ambiguous: [] });
+    assert.equal(findUnit(units, "it").unit?.id, "unt-it");
+    assert.deepEqual(findUnit(units, "ties"), { ambiguous: [] });
+    assert.equal(findUnit(units, "admin").unit?.id, "unt-adm");
+    assert.equal(findUnit(units, "facil team").unit?.id, "unt-fac");
+  });
+});
+
+describe("self references", () => {
+  it("names the requester for me, my, mine, self, myself, and my account", () => {
+    for (const text of ["me", "My", "mine", "self", " myself ", "my account", "my org account"]) {
+      assert.equal(isSelfReference(text), true, text);
+    }
+    for (const text of ["", "meg", "my team", "Val", "myself and Val"]) {
+      assert.equal(isSelfReference(text), false, text);
+    }
   });
 
   it("counts role holders as team members", () => {

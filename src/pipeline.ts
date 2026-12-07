@@ -45,7 +45,8 @@ import { executeApprovedAction, interactiveReadToolEnvelope, type ToolContext } 
 import {
   GROUP_CHAT_GAP,
   UNMET_TITLE,
-  capabilityGapOutbound,
+  composeUnmetReply,
+  isGraphSignInFailure,
 } from "./services/capabilityGap";
 import { claimInboundEvent, finishInboundEvent } from "./services/inboundReceipts";
 import { assessInboundQuality, restrainShortReply } from "./services/inboundQuality";
@@ -605,6 +606,12 @@ function agentOutbound(ctx: ToolContext, result: string, doneTitle: string): Out
   };
 }
 
+/** A policy refusal, not a capability gap, so it is not recorded as one. */
+function groupChatRefusal(): Outbound {
+  const body = composeUnmetReply(GROUP_CHAT_GAP);
+  return { title: UNMET_TITLE, body, tags: [], summaryLine: body.slice(0, 500) };
+}
+
 async function executeIntent(
   input: CaptureInput,
   intent: InterpretedIntent,
@@ -668,19 +675,8 @@ async function executeIntent(
         confidenceBand: intent.confidence >= 0.9 ? "high" : intent.confidence >= 0.72 ? "medium" : "low",
       },
     });
-    if (decision.decision === "deny" && policy.scope === "group") {
-      const unmet = await capabilityGapOutbound(
-        {
-          userId: input.userId,
-          channel: input.channel,
-          origin: "user_message",
-          inputMode: source,
-          traceId: input.traceId,
-          requestText: intent.standalone,
-        },
-        GROUP_CHAT_GAP
-      );
-      return { title: unmet.title, body: unmet.body, tags: [], summaryLine: unmet.summaryLine };
+    if (decision.decision === "deny" && policy.scope === "group" && !policy.allowPersonalWrites) {
+      return groupChatRefusal();
     }
     if (decision.decision !== "execute") {
       return {
@@ -713,18 +709,9 @@ async function executeIntent(
   }
   if (intent.kind === "act") {
     if (!policy.allowPersonalWrites && !policy.allowSharedWrites) {
-      const unmet = await capabilityGapOutbound(
-        {
-          userId: input.userId,
-          channel: input.channel,
-          origin: "user_message",
-          inputMode: source,
-          traceId: input.traceId,
-          requestText: intent.standalone,
-        },
-        GROUP_CHAT_GAP
-      );
-      return { title: unmet.title, body: unmet.body, tags: [], summaryLine: unmet.summaryLine };
+      if (policy.scope === "group") return groupChatRefusal();
+      const reason = "Changes are not enabled on this channel.";
+      return { title: "Not enabled here", body: reason, tags: [], summaryLine: reason };
     }
     const ctx: ToolContext = {
         userId: input.userId,
@@ -794,6 +781,22 @@ async function fileCapturedNote(
   return saved;
 }
 
+/**
+ * Resolve the Graph token before create_todo enters the ledger: a lookup
+ * failure there would be recorded as a mutation that may have succeeded.
+ */
+async function todoTokenStatus(input: CaptureInput): Promise<"ready" | "missing" | "lookup_failed"> {
+  if (!input.getGraphToken) return "ready";
+  try {
+    await input.getGraphToken();
+    return "ready";
+  } catch (err) {
+    if (isGraphSignInFailure((err as Error).message ?? "")) return "missing";
+    console.error("[pipeline] To Do token lookup failed:", err);
+    return "lookup_failed";
+  }
+}
+
 /** What a non-agent intent resolves to: a filed capture or a plain reply. */
 type DirectAction =
   | { kind: "task"; title: string; detail: string; due?: string; tags: string[] }
@@ -818,12 +821,19 @@ async function execute(
   switch (r.kind) {
     case "task": {
       let line = `**${r.title}**` + (r.due ? ` — due ${r.due}` : "");
-      if (input.createTask) {
+      const todoArgs = { title: r.title, detail: r.detail, due: r.due };
+      const priorTodo = input.ledger
+        ? findMutation(input.ledger.checkpoint, mutationKey(input.ledger.checkpoint.runId, "create_todo", todoArgs))
+        : undefined;
+      const todoAccess = !input.createTask ? "missing" : priorTodo ? "ready" : await todoTokenStatus(input);
+      if (todoAccess === "lookup_failed") {
+        line += "\n⚠ To Do not connected — saved to the brain instead";
+      } else if (todoAccess === "ready") {
         try {
           const todo = await guardedMutation(
             input.ledger,
             "create_todo",
-            { title: r.title, detail: r.detail, due: r.due },
+            todoArgs,
             "personal_write",
             async () => {
               await input.createTask!(r.title, r.detail, r.due);

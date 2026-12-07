@@ -52,16 +52,46 @@ export async function deliver(
 
   let sent: StoredRef | undefined;
   if (ref.channel === "imessage") {
-    if (await sendIMessage(userId, stripMd(text))) sent = ref;
+    if (await sendIMessageText(userId, stripMd(text))) sent = ref;
     else {
       const teams = await getConversationRef(userId, "teams");
       if (teams && (await sendTeams(teams, text))) sent = teams;
     }
   } else if (await sendTeams(ref, text)) {
     sent = ref;
+  } else if (prefer) {
+    sent = await deliverAfterStaleTeamsRef(userId, text, ref);
   }
   if (sent && options?.recordTurn) await rememberDelivery(userId, text, sent);
   return Boolean(sent);
+}
+
+/** A job's saved Teams reference can go stale; the user's current references still work. */
+async function deliverAfterStaleTeamsRef(
+  userId: string,
+  text: string,
+  stale: StoredRef
+): Promise<StoredRef | undefined> {
+  const teams = await getConversationRef(userId, "teams");
+  if (teams && !sameTeamsConversation(teams, stale) && (await sendTeams(teams, text))) return teams;
+  const latest = await getConversationRef(userId);
+  if (latest?.channel === "imessage" && (await sendIMessageText(userId, stripMd(text)))) return latest;
+  return undefined;
+}
+
+function sameTeamsConversation(a: StoredRef, b: StoredRef): boolean {
+  const ac = a.teamsRef?.conversation?.id;
+  return Boolean(ac) && ac === b.teamsRef?.conversation?.id && a.teamsRef?.serviceUrl === b.teamsRef?.serviceUrl;
+}
+
+let sendIMessageForTests: ((userId: string, text: string) => Promise<boolean>) | undefined;
+
+export function setSendIMessageForTests(fn: typeof sendIMessageForTests): void {
+  sendIMessageForTests = fn;
+}
+
+function sendIMessageText(userId: string, text: string): Promise<boolean> {
+  return sendIMessageForTests ? sendIMessageForTests(userId, text) : sendIMessage(userId, text);
 }
 
 async function sendTeams(ref: StoredRef, text: string): Promise<boolean> {

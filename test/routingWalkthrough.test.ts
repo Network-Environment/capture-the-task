@@ -9,9 +9,11 @@ import { validateIntentFixtures } from "../src/evals/fixtures";
 import { processCapture } from "../src/pipeline";
 import { setInterpretIntentForTests, todayPromptLine } from "../src/services/agent";
 import { setSaveNoteForTests } from "../src/services/brain";
-import { resetCapabilityGapNotes } from "../src/services/capabilityGap";
+import { resetCapabilityGapNotes, subscribeCapabilityGaps } from "../src/services/capabilityGap";
 import { useCosmosContainerForTests } from "../src/services/cosmos";
+import { GraphSignInRequired } from "../src/services/graphTasks";
 import type { IntentPlan } from "../src/services/intent";
+import type { MutationLedger } from "../src/services/runFence";
 import { getOpenQuestion, setPendingClarification } from "../src/services/session";
 
 process.env.MEMORY_FACTS_ENABLED = "false";
@@ -115,6 +117,126 @@ describe("routing walkthrough", () => {
     assert.match(out.body, /group chat/);
     assert.match(out.body, /1:1 chat/);
     assert.equal(saved, 0);
+  });
+
+  it("keeps group-chat and other policy refusals out of the capability-gap record", async () => {
+    resetCapabilityGapNotes();
+    const gaps: unknown[] = [];
+    const stop = subscribeCapabilityGaps((detail) => gaps.push(detail));
+    try {
+      setInterpretIntentForTests(async (text) => capturePlan(text));
+      const group = await processCapture({
+        userId: "user-group-gap",
+        channel: "teams",
+        conversationId: "conv-group-gap",
+        policy: channelPolicy("teams", { scope: "group", allowActions: true }),
+        text: "Add a task to call Pat tomorrow.",
+      });
+      assert.match(group.body, /group chat/);
+
+      const readOnly = await processCapture({
+        userId: "user-readonly-capture",
+        channel: "imessage",
+        conversationId: "conv-readonly-capture",
+        policy: channelPolicy("imessage", { scope: "private", allowActions: false }),
+        text: "Add a task to call Pat tomorrow.",
+      });
+      assert.equal(readOnly.body, "Personal changes are not enabled on this channel.");
+
+      setInterpretIntentForTests(async (text) => ({
+        ...capturePlan(text),
+        intents: [{ kind: "act", standalone: text, confidence: 0.95, explicit: true }],
+      }) as IntentPlan);
+      const act = await processCapture({
+        userId: "user-readonly-act",
+        channel: "imessage",
+        conversationId: "conv-readonly-act",
+        policy: channelPolicy("imessage", { scope: "private", allowActions: false }),
+        text: "Assign Val the warranty review.",
+      });
+      assert.equal(act.title, "Not enabled here");
+      assert.doesNotMatch(act.body, /group chat/);
+      assert.deepEqual(gaps, []);
+    } finally {
+      stop();
+    }
+  });
+
+  describe("To Do from a non-Teams channel", () => {
+    const privatePolicy = channelPolicy("imessage", { scope: "private", allowActions: true });
+    const ledger = (runId: string): MutationLedger => ({
+      checkpoint: { runId, generation: 1, completedIntents: [], mutations: [] },
+      async persist(next) {
+        this.checkpoint = next;
+      },
+    });
+    const capture = (
+      userId: string,
+      getGraphToken: () => Promise<string>,
+      createTask: () => Promise<void>,
+      runLedger?: MutationLedger
+    ) => {
+      setInterpretIntentForTests(async (text) => capturePlan(text));
+      return processCapture({
+        userId,
+        channel: "imessage",
+        conversationId: `conv-${userId}`,
+        policy: privatePolicy,
+        text: "Add a task to call Pat tomorrow.",
+        getGraphToken,
+        createTask,
+        ledger: runLedger,
+      });
+    };
+
+    it("shows the Teams sign-in hint when the user has no Graph token", async () => {
+      let created = 0;
+      const out = await capture(
+        "user-todo-unsigned",
+        async () => {
+          throw new GraphSignInRequired();
+        },
+        async () => {
+          created++;
+        }
+      );
+      assert.equal(out.title, "Task captured");
+      assert.match(out.body, /Sign in once in Teams and I can file To Do from any chat/);
+      assert.equal(created, 0);
+    });
+
+    it("keeps a failed token lookup out of the ledger and still files the capture", async () => {
+      let created = 0;
+      const runLedger = ledger("run-todo-lookup");
+      const out = await capture(
+        "user-todo-lookup",
+        async () => {
+          throw new Error("ECONNRESET reading token store");
+        },
+        async () => {
+          created++;
+        },
+        runLedger
+      );
+      assert.equal(out.title, "Task captured");
+      assert.match(out.body, /To Do not connected — saved to the brain instead/);
+      assert.equal(created, 0);
+      assert.deepEqual(runLedger.checkpoint.mutations.map((m) => m.tool), ["save_note"]);
+    });
+
+    it("creates the To Do once the token resolves", async () => {
+      let created = 0;
+      const out = await capture(
+        "user-todo-signed",
+        async () => "tok",
+        async () => {
+          created++;
+        },
+        ledger("run-todo-signed")
+      );
+      assert.match(out.body, /✓ Created in Microsoft To Do/);
+      assert.equal(created, 1);
+    });
   });
 
   it("shares an open question across private chats but never with a group chat", async () => {

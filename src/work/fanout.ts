@@ -84,38 +84,6 @@ async function sendTeamsCardViaRef(entraId: string, work: WorkAssignment, notice
   }
 }
 
-/**
- * Graph requires exactly two owner members for a oneOnOne chat, and an
- * application token cannot be a member itself, so the pair is the requester
- * and the assignee.
- */
-export function oneOnOneChatBody(requesterId: string, assigneeId: string) {
-  const member = (id: string) => ({
-    "@odata.type": "#microsoft.graph.aadUserConversationMember",
-    roles: ["owner"],
-    "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${id}')`,
-  });
-  return { chatType: "oneOnOne", members: [member(requesterId), member(assigneeId)] };
-}
-
-async function graphPostChatCard(entraId: string, work: WorkAssignment, notice?: string): Promise<string | undefined> {
-  const requester = work.requesterUserId;
-  if (!requester || requester.toLowerCase() === entraId.toLowerCase()) return undefined;
-  const created = await graphAppJson<{ id: string }>("/chats", {
-    method: "POST",
-    body: JSON.stringify(oneOnOneChatBody(requester, entraId)),
-  });
-  if (!created.id) return undefined;
-  await graphAppJson(`/chats/${created.id}/messages`, {
-    method: "POST",
-    body: JSON.stringify({
-      body: { contentType: "html", content: `<attachment id="1"></attachment>` },
-      attachments: [adaptiveAttachment(work, notice)],
-    }),
-  });
-  return created.id;
-}
-
 async function graphPostChannelCard(
   work: WorkAssignment,
   person: OrgPerson,
@@ -191,15 +159,10 @@ export async function notifyOwnerCard(
     }
   }
 
+  // App-only Graph tokens cannot post chat messages, so 1:1 Teams delivery is the bot's stored reference.
   if (person.entraId && nudge !== "email") {
     if (await sendTeamsCardViaRef(person.entraId, work, notice)) {
       return { kind: "teams", id: person.entraId };
-    }
-    try {
-      const chatId = await graphPostChatCard(person.entraId, work, notice);
-      if (chatId) return { kind: "teams", id: chatId };
-    } catch (err) {
-      console.error("[work] graph 1:1 failed:", err);
     }
     try {
       const msgId = await graphPostChannelCard(work, person, notice);
