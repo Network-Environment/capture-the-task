@@ -86,10 +86,13 @@ export const jobsTools: NativeTool[] = [
       type: "function",
       function: {
         name: "cancel_job",
-        description: "Cancel a scheduled job by its id or exact name.",
+        description:
+          "Cancel a scheduled job by its id, name, or a short description of it ('the Friday risk digest'). " +
+          "Call list_jobs first and pass the exact id when more than one job exists; an ambiguous " +
+          "description cancels nothing and returns the candidates.",
         parameters: {
           type: "object",
-          properties: { idOrName: { type: "string" } },
+          properties: { idOrName: { type: "string", description: "Job id (preferred), name, or description" } },
           required: ["idOrName"],
         },
       },

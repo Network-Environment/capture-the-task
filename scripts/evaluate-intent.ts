@@ -91,6 +91,12 @@ async function runFixture(
       }
     }
   }
+  if (fixture.expectedDomain) {
+    const domain = plan.intents.find((intent) => intent.kind === "read" || intent.kind === "act")?.domain;
+    // A missing domain routes like assistant.
+    if ((domain ?? "assistant") !== fixture.expectedDomain) secondaryOk = false;
+    notes.push(`domain expected=${fixture.expectedDomain} actual=${domain ?? "none"}`);
+  }
   const ok = outcomeOk && secondaryOk;
   if (!ok) notes.push(`plan=${JSON.stringify(plan)}`);
   return { ok, notes, ms };

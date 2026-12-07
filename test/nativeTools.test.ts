@@ -31,7 +31,7 @@ describe("native tool modules", () => {
 
   it("tier-2 modules never leak writes into the capture profile", () => {
     const capture = new Set(agents.profiles.capture.tools as string[]);
-    const readExceptions = new Set(["lookup_org"]);
+    const readExceptions = new Set(["lookup_org", "list_commitments"]);
     for (const tool of [...teamTools, ...boardsTools, ...graphTools]) {
       const name = tool.definition.function.name;
       if (!capture.has(name)) continue;

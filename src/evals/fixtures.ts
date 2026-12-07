@@ -11,7 +11,7 @@
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { CaptureKind, IntentKind, MessageDisposition } from "../services/intent";
+import type { CaptureKind, IntentDomain, IntentKind, MessageDisposition } from "../services/intent";
 
 export type EvalTier = 1 | 2;
 export const EVAL_TIERS: EvalTier[] = [1, 2];
@@ -51,6 +51,8 @@ export interface IntentFixture {
    * judgment reads on that flag, so it is scored like any other decision.
    */
   expectedEvaluation?: boolean;
+  /** Domain of the first read/act intent, which picks the agent profile. */
+  expectedDomain?: IntentDomain;
 }
 
 export interface AgentFixture {
@@ -108,6 +110,7 @@ export function parseTierArg(argv: string[]): { tiers: EvalTier[]; filter?: stri
 const DISPOSITIONS = new Set(["proceed", "clarify", "help", "refuse"]);
 const KINDS = new Set(["respond", "read", "capture", "act", "clarify"]);
 const CAPTURE_KINDS = new Set(["task", "idea", "reference"]);
+const DOMAINS = new Set(["assistant", "smartsheet", "team"]);
 
 function fail(file: string, index: number, message: string): never {
   throw new Error(`${file}[${index}]: ${message}`);
@@ -150,6 +153,12 @@ export function validateIntentFixtures(raw: unknown, file: string): IntentFixtur
       const captures = (f.expectedKinds as string[]).filter((k) => k === "capture").length;
       if (f.expectedCaptureKinds.length !== captures) {
         fail(file, index, "expectedCaptureKinds must align with capture intents");
+      }
+    }
+    if (f.expectedDomain != null) {
+      if (!DOMAINS.has(String(f.expectedDomain))) fail(file, index, `bad expectedDomain ${String(f.expectedDomain)}`);
+      if (!(f.expectedKinds as string[]).some((k) => k === "read" || k === "act")) {
+        fail(file, index, "expectedDomain needs a read or act intent");
       }
     }
     if (f.pending != null) {

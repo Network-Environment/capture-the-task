@@ -259,9 +259,9 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
       channel,
       ...detail,
     });
-  let pending = await getOpenQuestion(userId, input.conversationId);
+  let pending = await getOpenQuestion(userId, input.conversationId, scope);
   if (pending && /^(never mind|nevermind|cancel|forget (it|that))[\s.!]*$/i.test(text)) {
-    await setPendingClarification(userId, input.conversationId, undefined);
+    await setPendingClarification(userId, input.conversationId, undefined, scope);
     return {
       title: "Cancelled",
       body: "Got it — I dropped that unresolved request.",
@@ -270,7 +270,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
     };
   }
   if (pending && openQuestionExpired(pending)) {
-    await setPendingClarification(userId, input.conversationId, undefined);
+    await setPendingClarification(userId, input.conversationId, undefined, scope);
     pending = undefined;
   }
 
@@ -329,7 +329,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
         originalText: text,
         question: response,
         createdAt: new Date().toISOString(),
-      });
+      }, scope);
     }
     void logActivity({
       type: "inbound_quality",
@@ -431,7 +431,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
   });
   if (plan.disposition === "help" || plan.disposition === "refuse") {
     if (pending && !plan.continuesPending) {
-      await setPendingClarification(userId, input.conversationId, undefined);
+      await setPendingClarification(userId, input.conversationId, undefined, scope);
     }
     const response = withExpiredChatNote(
       plan.response ??
@@ -475,7 +475,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
         pending && plan.continuesPending ? pending.originalText : text,
       question,
       createdAt: new Date().toISOString(),
-    });
+    }, scope);
     const out = withFallbackBody({
       title: "Need one detail",
       body: question,
@@ -498,7 +498,7 @@ async function processCaptureCore(input: CaptureInput): Promise<Outbound> {
     });
     return out;
   }
-  if (pending) await setPendingClarification(userId, input.conversationId, undefined);
+  if (pending) await setPendingClarification(userId, input.conversationId, undefined, scope);
   // 4. Execute.
   const out = withFallbackBody(await executePlan(input, plan, recent, source, history));
   await remember("assistant", out.summaryLine, {
@@ -668,6 +668,20 @@ async function executeIntent(
         confidenceBand: intent.confidence >= 0.9 ? "high" : intent.confidence >= 0.72 ? "medium" : "low",
       },
     });
+    if (decision.decision === "deny" && policy.scope === "group") {
+      const unmet = await capabilityGapOutbound(
+        {
+          userId: input.userId,
+          channel: input.channel,
+          origin: "user_message",
+          inputMode: source,
+          traceId: input.traceId,
+          requestText: intent.standalone,
+        },
+        GROUP_CHAT_GAP
+      );
+      return { title: unmet.title, body: unmet.body, tags: [], summaryLine: unmet.summaryLine };
+    }
     if (decision.decision !== "execute") {
       return {
         title: "Need clarification",

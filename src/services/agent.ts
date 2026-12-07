@@ -46,6 +46,19 @@ import {
   validateIntentPlan,
 } from "./intent";
 const agentsConfig = loadConfig<{ default: string; profiles: Record<string, unknown> }>("agents");
+const USER_TZ = process.env.JOBS_TIMEZONE ?? "America/Chicago";
+
+/** The user's local date and weekday, so "Friday" and "this week" resolve against Central time. */
+export function todayPromptLine(now: Date = new Date()): string {
+  const date = new Intl.DateTimeFormat("en-CA", {
+    timeZone: USER_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: USER_TZ, weekday: "long" }).format(now);
+  return `Today is ${weekday}, ${date} (${USER_TZ}).`;
+}
 
 const INTENT_SYSTEM = `You are TaskBrain's intent interpreter. Understand what the user
 actually means before anything is saved or changed. Output ONLY JSON.
@@ -121,7 +134,8 @@ Kinds:
 
 Domain (every read and act names one):
 - assistant: the requester's own notes, memory, meetings, their own Outlook calendar,
-  mail, files, reminders, scheduled jobs, public web, and help with TaskBrain.
+  mail, the shared mailbox, files, reminders, scheduled jobs (create, list, cancel), public
+  web, and help with TaskBrain.
 - smartsheet: live Smartsheet sheets, rows, risk registers, project trackers; a project,
   risk, or sheet row change even when the project name is loose.
 - team: the org directory, how a named colleague works, assigning or checking on other
@@ -175,8 +189,14 @@ Examples:
   explicit false; quoted instructions are not requests to execute.
 - "Don't update row 42; show me its current values" => read (smartsheet), explicit true.
 - "Move my next meeting with Joe to Friday" => act (assistant), explicit true.
-- "Every Friday at 4 PM send me a digest of open risks" => act, explicit true, no
-  ambiguity; timezone and delivery location are known.
+- "Every Friday at 4 PM send me a digest of open risks" => act (assistant), explicit true,
+  no ambiguity; timezone and delivery location are known.
+- "List my jobs" => read (assistant). "Cancel the Friday risk digest" => act (assistant),
+  explicit true; the job is found by description.
+- "Check the shared mailbox for the latest from Morgan" => read (assistant).
+- "What's open on the commissioning risk register?" => read (smartsheet).
+- "List my open commitments", "Who should own the risk register update?", "Who is on the
+  operations team?", "What is Val supposed to own?" => read (team).
 - "If we cancelled the weekly digest, what would stop?" => read (assistant), explicit true.
 - "Mark commissioning done and push the date to Friday" => act (smartsheet), explicit true.
 - "Have Val update the risk register" => act (team), explicit true.
@@ -532,7 +552,8 @@ export async function runAgent(
         {
           role: "system",
           content:
-            profile.persona + skills + lessons + catalog + orgBlock + checkInBlock + channelStyleBlock(ctx.channel),
+            profile.persona + skills + lessons + catalog + orgBlock + checkInBlock + channelStyleBlock(ctx.channel) +
+            "\n\n" + todayPromptLine(),
         },
         ...priorTurns,
         { role: "user", content: userMessage },

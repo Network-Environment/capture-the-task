@@ -34,6 +34,7 @@ import {
 } from "../work/outcomes";
 import { isUnknownMutation, sealPendingMutations, type MutationLedger } from "../services/runFence";
 import { withCorrelation } from "../runtime/correlation";
+import type { StoredRef } from "../services/conversations";
 
 const POLL_MS = 60_000;
 const JOBS_PER_TICK = Math.max(1, Number(process.env.ORCHESTRATOR_JOBS_PER_TICK ?? 3) || 1);
@@ -213,7 +214,7 @@ async function runOutcomeStep(
     );
     const updated = applyStepResult({ ...current, checkpoint: ledger.checkpoint }, result);
     await saveOutcome(updated);
-    const prefer = teamsPrefer(claimed.conversationRef);
+    const prefer = deliveryPrefer(claimed.conversationRef);
     await deliver(
       claimed.userId,
       `Outcome **${claimed.name}** — step ${claimed.cursor + 1}: ${updated.status}\n\n${result.slice(0, 1200)}`,
@@ -251,18 +252,43 @@ async function runOutcomeStep(
   }
 }
 
-function teamsPrefer(ref: unknown): { channel: "imessage"; phone: string } | undefined {
+/** Where the job was scheduled: the stored ref may be a StoredRef or a raw Teams ConversationReference. */
+export function deliveryPrefer(ref: unknown): StoredRef | undefined {
   if (!ref || typeof ref !== "object") return undefined;
-  const row = ref as { channel?: string; phone?: string };
-  if (row.channel === "imessage" && row.phone) return { channel: "imessage", phone: row.phone };
+  const row = ref as {
+    channel?: string;
+    phone?: string;
+    spaceId?: string;
+    teamsRef?: Partial<ConversationReference>;
+    conversation?: unknown;
+    serviceUrl?: string;
+  };
+  if (row.channel === "imessage" && row.phone) {
+    return { channel: "imessage", phone: row.phone, spaceId: row.spaceId };
+  }
+  if (row.channel === "teams" && row.teamsRef) return { channel: "teams", teamsRef: row.teamsRef };
+  if (!row.channel && row.conversation && row.serviceUrl) {
+    return { channel: "teams", teamsRef: ref as Partial<ConversationReference> };
+  }
   return undefined;
+}
+
+/**
+ * A job snapshots its read tools when created. If Smartsheet MCP was down then, the
+ * snapshot has no smartsheet__* reads, so top up reads (never writes) from the live envelope.
+ */
+export async function jobAllowedTools(
+  job: Pick<Job, "allowedTools">,
+  envelope: () => Promise<string[]> = scheduledReadToolEnvelope
+): Promise<string[]> {
+  if (!job.allowedTools) return envelope();
+  const smartsheetReads = (await envelope()).filter((tool) => tool.startsWith("smartsheet__"));
+  return [...new Set([...job.allowedTools, ...smartsheetReads])];
 }
 
 async function runJob(_adapter: CloudAdapter, _botAppId: string, job: Job): Promise<void> {
   console.log(`[orchestrator] running ${job.id} (${job.name})`);
-  if (!job.allowedTools) {
-    job = { ...job, allowedTools: await scheduledReadToolEnvelope() };
-  }
+  job = { ...job, allowedTools: await jobAllowedTools(job) };
   const retryCount = Number((job as unknown as Record<string, unknown>).retryCount ?? 0);
   try {
     const result = await runAgent(
@@ -289,11 +315,8 @@ async function runJob(_adapter: CloudAdapter, _botAppId: string, job: Job): Prom
       "digest"
     );
 
-    // Deliver wherever the user last spoke (Teams or iMessage). If the job
-    // was scheduled from a specific channel, prefer it.
-    const prefer = (job.conversationRef as { channel?: string } | undefined)?.channel === "imessage"
-      ? { channel: "imessage" as const, phone: (job.conversationRef as { phone: string }).phone }
-      : undefined;
+    // Return to the chat the job was scheduled from; otherwise the user's latest channel.
+    const prefer = deliveryPrefer(job.conversationRef);
     const delivered = await deliver(job.userId, `⏰ **${job.name}**\n\n${result}`, prefer, { recordTurn: true });
     if (!delivered) throw new Error("scheduled job result was not delivered");
     await markRun({ ...job, ...( { retryCount: 0 } as object) } as Job, "ok", result);

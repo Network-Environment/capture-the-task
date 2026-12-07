@@ -23,7 +23,7 @@ const TEAM_ONLY = [
   "add_pmo_column", "close_pmo_board", "list_pmo_boards", "list_pmo_board",
   "create_graph_project", "create_graph_task", "update_graph_item", "propose_graph_relationship",
   "propose_timeline", "explain_timeline", "search_execution_graph", "start_outcome",
-  "continue_outcome", "list_outcomes", "save_skill", "list_commitments", "complete_commitment",
+  "continue_outcome", "list_outcomes", "save_skill", "complete_commitment",
   "propose_smartsheet_update",
 ];
 
@@ -34,7 +34,7 @@ const TIER1_REQUIRED = [
   "search_my_calendar", "create_calendar_event", "update_calendar_event", "decline_calendar_event",
   "search_my_mail", "search_shared_mail", "create_mail_draft", "send_mail",
   "search_my_files", "read_my_file", "update_my_file", "web_search", "read_public_page",
-  "recall_meetings", "meeting_actions",
+  "recall_meetings", "meeting_actions", "list_commitments",
 ];
 
 describe("agent profiles", () => {
@@ -73,6 +73,15 @@ describe("agent profiles", () => {
     const pmo = agents.profiles.pmo.tools as string[];
     assert.ok(pmo.includes("smartsheet__*"));
     assert.ok(pmo.includes("propose_smartsheet_update"));
+  });
+
+  it("every profile that can be routed to can schedule, list, and cancel jobs", () => {
+    for (const name of ["capture", "team", "pmo"]) {
+      const tools = agents.profiles[name].tools as string[];
+      for (const tool of ["schedule_job", "list_jobs", "cancel_job"]) {
+        assert.ok(tools.includes(tool), `${name} lacks ${tool}`);
+      }
+    }
   });
 
   it("every listed native tool exists", () => {

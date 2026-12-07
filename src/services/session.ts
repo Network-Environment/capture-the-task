@@ -430,21 +430,25 @@ export async function getPendingClarification(
   return (await readSession(userId, conversationId))?.pendingClarification;
 }
 
+/** The cross-chat question is private-only: a group chat sees just its own. */
 export async function getOpenQuestion(
   userId: string,
-  conversationId?: string
+  conversationId?: string,
+  scope: "private" | "group" = "private"
 ): Promise<PendingClarification | undefined> {
   const local = conversationId
     ? await getPendingClarification(userId, conversationId)
     : undefined;
-  const shared = await getPendingClarification(userId, OPEN_QUESTION_SCOPE);
+  const shared =
+    scope === "private" ? await getPendingClarification(userId, OPEN_QUESTION_SCOPE) : undefined;
   return pickOpenQuestion(local, shared);
 }
 
 export async function setPendingClarification(
   userId: string,
   conversationId: string | undefined,
-  pendingClarification?: PendingClarification
+  pendingClarification?: PendingClarification,
+  scope: "private" | "group" = "private"
 ): Promise<void> {
   const write = (id: string | undefined) =>
     replaceSession(userId, id, (current) =>
@@ -454,7 +458,7 @@ export async function setPendingClarification(
       })
     );
   await write(conversationId);
-  if (conversationId !== OPEN_QUESTION_SCOPE) await write(OPEN_QUESTION_SCOPE);
+  if (scope === "private" && conversationId !== OPEN_QUESTION_SCOPE) await write(OPEN_QUESTION_SCOPE);
 }
 
 /** Outlives the 24-hour turn window so a later message can tell expiry from a first chat. */
