@@ -15,6 +15,7 @@ import type { StoredRef } from "../services/conversations";
 import { createBotAdapter } from "./adapter";
 import { logActivity } from "../services/activityLog";
 import { acceptGraphNotification, verifyWebhook, type GraphNotification } from "../channels/webhook";
+import { startVoicemailWorker } from "../voicemail/poller";
 
 const adapter = createBotAdapter();
 const bot = new TaskBrainBot();
@@ -23,6 +24,7 @@ const botAppId = process.env.MicrosoftAppId ?? "";
 initDelivery(adapter, botAppId);
 void supervisePhotonChannel();
 startRequestDeliveryWorker(adapter, botAppId);
+const stopVoicemail = startVoicemailWorker(adapter, botAppId);
 
 const warmNames = () =>
   void warmAckNames(imessageUserIds()).catch((err) =>
@@ -165,4 +167,5 @@ server.listen(port, () => {
 });
 
 onStop(() => stopRequestDeliveryWorker());
+onStop(() => stopVoicemail?.());
 onStop(() => stopPhotonChannel());
