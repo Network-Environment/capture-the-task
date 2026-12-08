@@ -45,7 +45,7 @@ export type ActivityOrigin =
   | "approval"
   | "system";
 
-export type ActivityChannel = "teams" | "imessage" | "internal";
+export type ActivityChannel = "teams" | "imessage" | "voicemail" | "internal";
 export type ActivityInputMode = "text" | "voice";
 
 export interface ActivityAttribution {

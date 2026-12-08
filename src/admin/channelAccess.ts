@@ -4,12 +4,13 @@
  * this view does not probe Exchange mailbox ACLs.
  */
 import type { OrgPerson } from "../org/types";
+import type { Channel } from "../channels/types";
 import { esc, pill, table } from "./markup";
 
 export interface ChannelAccessInput {
   identities: Record<string, string>;
   people: Pick<OrgPerson, "displayName" | "entraId" | "status">[];
-  conversations: { userId: string; channel: "teams" | "imessage"; phone?: string }[];
+  conversations: { userId: string; channel: Channel; phone?: string }[];
   sharedMailbox: string;
 }
 

@@ -18,7 +18,7 @@ export const USER_GUIDE_TOPICS = [
 export type UserGuideTopic = (typeof USER_GUIDE_TOPICS)[number];
 
 export interface UserGuideContext {
-  channel?: "teams" | "imessage" | "internal";
+  channel?: "teams" | "imessage" | "voicemail" | "internal";
   scope?: "private" | "group";
   canViewMeetings: boolean;
   graphEnabled: boolean;

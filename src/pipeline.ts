@@ -118,6 +118,9 @@ export function ensureDeliverable(out: Outbound): Outbound {
   };
 }
 
+/** summaryLine on the reply processCapture returns for a repeated eventId. */
+export const DUPLICATE_CAPTURE_SUMMARY = "Duplicate message ignored";
+
 export async function processCapture(input: CaptureInput): Promise<Outbound> {
   if (!input.eventId) return ensureDeliverable(await processCaptureCore(input));
   if (!(await claimInboundEvent(input.channel, input.eventId, input.userId))) {
@@ -125,7 +128,7 @@ export async function processCapture(input: CaptureInput): Promise<Outbound> {
       title: "Already received",
       body: "I already processed that message, so I didn't do it twice.",
       tags: [],
-      summaryLine: "Duplicate message ignored",
+      summaryLine: DUPLICATE_CAPTURE_SUMMARY,
     };
   }
   try {

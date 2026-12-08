@@ -11,7 +11,7 @@ import { loadConfig } from "../config";
 import type { ChannelPolicy } from "../services/intent";
 const channelsConfig = loadConfig("channels");
 
-export type Channel = "teams" | "imessage";
+export type Channel = "teams" | "imessage" | "voicemail";
 /** Nameless last-resort receipt when a personalized acknowledgement cannot be composed. */
 export const WORKING_RESPONSE = "Received — I’ll follow up with the result.";
 
@@ -39,16 +39,19 @@ export function channelPolicy(
     scope?: "private" | "group";
     identity?: "canonical" | "mapped" | "weak";
     allowActions?: boolean;
+    /** Defaults to allowActions. Set false to keep shared writes out of a channel. */
+    allowSharedWrites?: boolean;
   } = {}
 ): ChannelPolicy {
   const allow = options.allowActions ?? (channel === "teams" || imessageAllowsActions());
+  const sharedAllowed = options.allowSharedWrites ?? allow;
   return {
     channel,
     scope: options.scope ?? "private",
     identity: options.identity ?? (channel === "teams" ? "canonical" : "mapped"),
     allowReads: true,
     allowPersonalWrites: allow && options.scope !== "group" && options.identity !== "weak",
-    allowSharedWrites: allow && options.scope !== "group" && options.identity !== "weak",
+    allowSharedWrites: sharedAllowed && options.scope !== "group" && options.identity !== "weak",
     approvalUx: channel === "teams" ? "adaptive_card" : "text",
   };
 }
