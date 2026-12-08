@@ -80,6 +80,12 @@ param inboundQualityGateEnabled bool = true
 @description('Discover Plaud recordings with the configured OAuth tokens')
 param plaudIngestEnabled bool = false
 
+@description('Capture voicemail emails from the voicemail distribution list member\'s inbox (gateway only)')
+param voicemailIngestEnabled bool = true
+
+@description('Entra object id of the distribution list member whose inbox receives voicemails')
+param voicemailUserId string = '7dd51a3e-f20c-4dab-a6fc-d9dde1d43fae'
+
 @description('Daily token budget before cheap-tier downgrade')
 param dailyTokenBudget string = '5000000'
 
@@ -809,6 +815,8 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'TASKBRAIN_ROLE', value: 'gateway' }
         { name: 'ADMIN_BASE_URL', value: 'https://admin-${appName}-${suffix}.azurewebsites.net' }
         { name: 'DELIVERY_GATEWAY_TOKEN', value: deliveryGatewayToken }
+        { name: 'VOICEMAIL_INGEST_ENABLED', value: string(voicemailIngestEnabled) }
+        { name: 'VOICEMAIL_USER_ID', value: voicemailUserId }
       ])
     }
   }
