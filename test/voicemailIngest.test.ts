@@ -3,6 +3,21 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { plainBody, voicemailAudio, voicemailMatcher } from "../src/voicemail/ingest";
 import { channelPolicy } from "../src/channels/types";
+import { voicemailUserIdsFromEnv } from "../src/voicemail/poller";
+
+describe("voicemail members", () => {
+  it("reads a comma-separated list and drops blanks and duplicates", () => {
+    assert.deepEqual(
+      voicemailUserIdsFromEnv({ VOICEMAIL_USER_IDS: " a1 , b2,,a1 " } as NodeJS.ProcessEnv),
+      ["a1", "b2"]
+    );
+  });
+
+  it("falls back to the single-member setting", () => {
+    assert.deepEqual(voicemailUserIdsFromEnv({ VOICEMAIL_USER_ID: "c3" } as NodeJS.ProcessEnv), ["c3"]);
+    assert.deepEqual(voicemailUserIdsFromEnv({} as NodeJS.ProcessEnv), []);
+  });
+});
 
 describe("voicemail matching", () => {
   it("matches voicemail subjects by default and ignores ordinary mail", () => {

@@ -144,6 +144,15 @@ export async function pollVoicemailOnce(
   return result;
 }
 
+/**
+ * Members whose inboxes are polled. VOICEMAIL_USER_IDS is a comma-separated list
+ * of Entra object ids. VOICEMAIL_USER_ID is still read for a single member.
+ */
+export function voicemailUserIdsFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.VOICEMAIL_USER_IDS ?? env.VOICEMAIL_USER_ID ?? "";
+  return [...new Set(raw.split(",").map((id) => id.trim()).filter(Boolean))];
+}
+
 let timer: NodeJS.Timeout | undefined;
 
 /** Starts the poller when configured. Returns a stop function, or undefined when disabled. */
@@ -153,9 +162,9 @@ export function startVoicemailWorker(
   env: NodeJS.ProcessEnv = process.env
 ): (() => void) | undefined {
   if (env.VOICEMAIL_INGEST_ENABLED !== "true") return undefined;
-  const userId = env.VOICEMAIL_USER_ID?.trim();
-  if (!userId) {
-    console.error("[voicemail] VOICEMAIL_INGEST_ENABLED=true but VOICEMAIL_USER_ID is empty; not starting");
+  const userIds = voicemailUserIdsFromEnv(env);
+  if (userIds.length === 0) {
+    console.error("[voicemail] VOICEMAIL_INGEST_ENABLED=true but VOICEMAIL_USER_IDS is empty; not starting");
     return undefined;
   }
   const intervalMs = Number(env.VOICEMAIL_POLL_MS) || DEFAULT_POLL_MS;
@@ -164,12 +173,16 @@ export function startVoicemailWorker(
     if (running) return;
     running = true;
     try {
-      const r = await pollVoicemailOnce(adapter, botAppId, userId);
-      if (r.matched) {
-        console.log(`[voicemail] matched=${r.matched} captured=${r.captured} skipped=${r.skipped}`);
+      for (const userId of userIds) {
+        try {
+          const r = await pollVoicemailOnce(adapter, botAppId, userId);
+          if (r.matched) {
+            console.log(`[voicemail] matched=${r.matched} captured=${r.captured} skipped=${r.skipped}`);
+          }
+        } catch (err) {
+          console.error("[voicemail] poll failed:", (err as Error).name, (err as Error).message);
+        }
       }
-    } catch (err) {
-      console.error("[voicemail] poll failed:", (err as Error).name, (err as Error).message);
     } finally {
       running = false;
     }
